@@ -56,7 +56,7 @@ Each app repo has one config file. Unknown fields are rejected, and so are wrong
 |---|---|---|---|---|
 | `packageName` | string | yes | `--package` | Android application id |
 | `changesNotSentForReview` | boolean | yes | `false` | Commit without sending changes for review |
-| `promoteRequiresVersionCode` | boolean | yes | `false` | `promote` refuses to run without `--version-code` |
+| `promoteRequiresVersionCode` | boolean | yes | `true` | `promote` refuses to run without `--version-code` |
 | `defaultLocale` | string | yes | `en-US` | Must have a locale folder; release notes are required for it |
 | `key` | string | no | `--key`, else env | Service-account key source |
 
@@ -142,7 +142,7 @@ store/play/
     changelogs/default.txt     # a changelog-only locale is fine
 ```
 
-- A locale folder name must match `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`. Other folders are ignored.
+- A locale folder name must match `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`. Any other folder is an error; dot folders are ignored.
 - **Trailing newline**: one trailing newline (`\n` or `\r\n`) is stripped on read. `pull` writes
   every file with one trailing newline. A second newline counts as content.
 - **Unrecognised entries are errors.** This covers a top-level folder that is not a locale
