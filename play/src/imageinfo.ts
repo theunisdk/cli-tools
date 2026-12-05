@@ -18,14 +18,28 @@ function paeth(a: number, b: number, c: number): number {
   return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 
-/** Decodes the image data of a non-interlaced 8/16-bit gray+alpha or RGBA PNG; true if any alpha < max. */
-function pngHasTransparentPixel(idat: Buffer, width: number, height: number, colorType: number, bitDepth: number): boolean {
+/**
+ * Decodes the image data of a non-interlaced 8/16-bit gray+alpha or RGBA PNG; true if any alpha < max.
+ * Undefined when the image data is corrupt.
+ */
+function pngHasTransparentPixel(
+  idat: Buffer,
+  width: number,
+  height: number,
+  colorType: number,
+  bitDepth: number,
+): boolean | undefined {
   const channels = colorType === 6 ? 4 : 2;
   const bytesPerSample = bitDepth / 8;
   const bpp = channels * bytesPerSample;
   const stride = width * bpp;
-  const raw = inflateSync(idat);
-  if (raw.length < height * (stride + 1)) return true;
+  let raw: Buffer;
+  try {
+    raw = inflateSync(idat);
+  } catch {
+    return undefined;
+  }
+  if (raw.length < height * (stride + 1)) return undefined;
   let prev = Buffer.alloc(stride);
   for (let y = 0; y < height; y++) {
     const start = y * (stride + 1);
@@ -42,7 +56,7 @@ function pngHasTransparentPixel(idat: Buffer, width: number, height: number, col
         case 2: line[i] = (x + b) & 0xff; break;
         case 3: line[i] = (x + ((a + b) >> 1)) & 0xff; break;
         case 4: line[i] = (x + paeth(a, b, c)) & 0xff; break;
-        default: return true;
+        default: return undefined;
       }
     }
     for (let px = 0; px < width; px++) {
@@ -77,10 +91,13 @@ function inspectPng(buf: Buffer): ImageInfo | undefined {
   let hasAlpha = hasTrns;
   if (!hasAlpha && (colorType === 4 || colorType === 6)) {
     // Interlaced or unexpected depth: assume transparency rather than decode Adam7.
-    hasAlpha =
-      interlaced || (bitDepth !== 8 && bitDepth !== 16)
-        ? true
-        : pngHasTransparentPixel(Buffer.concat(idat), width, height, colorType, bitDepth);
+    if (interlaced || (bitDepth !== 8 && bitDepth !== 16)) {
+      hasAlpha = true;
+    } else {
+      const transparent = pngHasTransparentPixel(Buffer.concat(idat), width, height, colorType, bitDepth);
+      if (transparent === undefined) return undefined;
+      hasAlpha = transparent;
+    }
   }
   return { format: 'png', width, height, hasAlpha };
 }

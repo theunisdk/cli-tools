@@ -122,7 +122,7 @@ export function buildProgram(deps: Deps): Command {
     .action(async (opts: { track: string; versionCode?: string }, cmd: Command) => {
       const ctx = ctxOf(cmd);
       const root = requireMetadataDir(ctx);
-      const versionCode = opts.versionCode ? parseVersionCode(opts.versionCode) : undefined;
+      const versionCode = opts.versionCode !== undefined ? parseVersionCode(opts.versionCode) : undefined;
       await notes(sessionOf(ctx), root, { track: opts.track, versionCode, defaultLocale: ctx.config.defaultLocale }, mutationOpts(cmd, ctx));
     });
 
@@ -137,7 +137,7 @@ export function buildProgram(deps: Deps): Command {
     .action(async (opts: { from: string; to: string; versionCode?: string; rollout?: string }, cmd: Command) => {
       const ctx = ctxOf(cmd);
       const root = requireMetadataDir(ctx);
-      const versionCode = opts.versionCode ? parseVersionCode(opts.versionCode) : undefined;
+      const versionCode = opts.versionCode !== undefined ? parseVersionCode(opts.versionCode) : undefined;
       const fraction = opts.rollout !== undefined ? parseFraction(opts.rollout) : undefined;
       await promote(
         sessionOf(ctx),

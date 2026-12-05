@@ -77,66 +77,68 @@ export function findConfig(start: string): string | undefined {
   }
 }
 
+/**
+ * Settings come from the nearest play.config.json walking up from --dir (else the cwd). The metadata
+ * dir is the config's own folder, unless --dir names a different one. A config for another package
+ * than --package is set aside, and ad-hoc mode always requires --version-code to promote.
+ */
 export function resolveContext(flags: ContextFlags, cwd: string = process.cwd()): ResolvedContext {
-  let configPath: string | undefined;
-  let metadataDir: string | undefined;
+  for (const [name, value] of [
+    ['--dir', flags.dir],
+    ['--package', flags.package],
+    ['--key', flags.key],
+  ] as const) {
+    if (value !== undefined && value.trim() === '') throw new PlayCliError(`${name} is empty`);
+  }
 
-  if (flags.dir) {
-    const dir = resolve(cwd, flags.dir);
+  let dir: string | undefined;
+  if (flags.dir !== undefined) {
+    dir = resolve(cwd, flags.dir);
     if (!existsSync(dir) || !statSync(dir).isDirectory()) {
       throw new PlayCliError(`--dir ${flags.dir}: not a directory`);
     }
-    metadataDir = dir;
-    for (const candidate of [join(dir, CONFIG_FILE), join(dir, 'store', 'play', CONFIG_FILE)]) {
-      if (existsSync(candidate)) {
-        configPath = candidate;
-        metadataDir = dirname(candidate);
-        break;
-      }
-    }
-  } else {
-    configPath = findConfig(cwd);
-    if (configPath) metadataDir = dirname(configPath);
   }
 
+  let configPath = findConfig(dir ?? cwd);
+  const ownsDir = (path: string) =>
+    dir === undefined || path === join(dir, CONFIG_FILE) || path === join(dir, 'store', 'play', CONFIG_FILE);
+
   let ignoredConfig: string | undefined;
-  if (configPath && !flags.dir && flags.package) {
-    // --package inside an app repo still honours that repo's config (e.g. promoteRequiresVersionCode);
-    // a config for another app is set aside rather than applied to this one.
+  if (configPath && flags.package !== undefined) {
     const found = parseConfig(readFileSync(configPath, 'utf8'), configPath);
     if (found.packageName !== flags.package) {
+      if (dir !== undefined && ownsDir(configPath)) {
+        throw new PlayCliError(
+          `--package ${flags.package} does not match ${configPath} (packageName ${found.packageName})`,
+        );
+      }
       ignoredConfig = configPath;
       configPath = undefined;
-      metadataDir = undefined;
     }
   }
 
   if (configPath) {
     const config = parseConfig(readFileSync(configPath, 'utf8'), configPath);
-    if (flags.package && flags.package !== config.packageName) {
-      throw new PlayCliError(
-        `--package ${flags.package} does not match ${configPath} (packageName ${config.packageName})`,
-      );
-    }
-    if (flags.key) config.key = flags.key;
-    return { config, configPath, metadataDir };
+    if (flags.key !== undefined) config.key = flags.key;
+    return { config, configPath, metadataDir: ownsDir(configPath) ? dirname(configPath) : dir, ignoredConfig };
   }
 
-  if (!flags.package) {
-    const where = flags.dir
-      ? `in --dir ${metadataDir} (looked for ${CONFIG_FILE} and store/play/${CONFIG_FILE})`
-      : `walking up from ${cwd} (looked for ${CONFIG_FILE} and store/play/${CONFIG_FILE})`;
-    throw new PlayCliError(`no ${CONFIG_FILE} found ${where}; pass --package <id> --key <source> for ad-hoc mode`);
+  if (flags.package === undefined) {
+    const where = dir !== undefined ? `walking up from --dir ${dir}` : `walking up from ${cwd}`;
+    throw new PlayCliError(
+      `no ${CONFIG_FILE} found ${where} (looked for ${CONFIG_FILE} and store/play/${CONFIG_FILE}); ` +
+        'pass --package <id> --key <source> for ad-hoc mode',
+    );
   }
   return {
     config: {
       packageName: flags.package,
       key: flags.key,
       changesNotSentForReview: false,
-      promoteRequiresVersionCode: false,
+      promoteRequiresVersionCode: true,
       defaultLocale: 'en-US',
     },
-    metadataDir,
+    metadataDir: dir,
     ignoredConfig,
   };
 }

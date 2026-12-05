@@ -1,3 +1,4 @@
+import type { ImageType } from '../api';
 import type { Session } from '../edit';
 import { withReadEdit } from '../edit';
 import { PlayCliError } from '../errors';
@@ -11,16 +12,15 @@ export function originalImageUrl(url: string): string {
   return `${base}=s0`;
 }
 
+/** Reads and verifies everything from Play first, then writes, so a failed pull leaves the dir untouched. */
 export async function pull(s: Session, root: string): Promise<void> {
   await withReadEdit(s, async (editId) => {
     const listings = await s.api.listListings(editId);
     if (listings.length === 0) {
       throw new PlayCliError(`Play returned no store listings for ${s.packageName}: nothing to pull`);
     }
-    let imageCount = 0;
+    const images: { language: string; type: ImageType; data: Buffer[] }[] = [];
     for (const listing of listings) {
-      writeListing(root, listing);
-      s.io.out(`${listing.language}: listing written`);
       for (const type of IMAGE_TYPES) {
         const live = await s.api.listImages(editId, listing.language, type);
         const data: Buffer[] = [];
@@ -33,13 +33,22 @@ export async function pull(s: Session, root: string): Promise<void> {
           }
           data.push(buf);
         }
-        writeImages(root, listing.language, type, data);
-        imageCount += data.length;
-        if (data.length) s.io.out(`${listing.language}: ${type} x${data.length}`);
+        images.push({ language: listing.language, type, data });
       }
     }
-
     const tracks = await s.api.listTracks(editId);
+
+    for (const listing of listings) {
+      writeListing(root, listing);
+      s.io.out(`${listing.language}: listing written`);
+    }
+    let imageCount = 0;
+    for (const { language, type, data } of images) {
+      writeImages(root, language, type, data);
+      imageCount += data.length;
+      if (data.length) s.io.out(`${language}: ${type} x${data.length}`);
+    }
+
     const production = tracks.find((t) => t.track === 'production');
     const release = newestRelease(production?.releases ?? []);
     if (!release) {

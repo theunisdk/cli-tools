@@ -32,7 +32,7 @@ describe('findConfig / resolveContext: discovery', () => {
 
   it('--dir without a config is an error naming --dir', () => {
     const dir = tempDir();
-    expect(() => resolveContext({ dir }, '/')).toThrow(`no play.config.json found in --dir ${dir}`);
+    expect(() => resolveContext({ dir }, '/')).toThrow(`no play.config.json found walking up from --dir ${dir}`);
   });
 
   it('--dir that is not a directory is an error', () => {
@@ -110,11 +110,33 @@ describe('--package', () => {
         packageName: 'com.adhoc',
         key: 'env:K',
         changesNotSentForReview: false,
-        promoteRequiresVersionCode: false,
+        promoteRequiresVersionCode: true,
         defaultLocale: 'en-US',
       },
       metadataDir: undefined,
+      ignoredConfig: undefined,
     });
+  });
+
+  it('empty --key, --package or --dir is an error, not "not given"', () => {
+    const { repo } = appRepo({ key: 'env:FROM_CONFIG' });
+    expect(() => resolveContext({ key: '' }, repo)).toThrow('--key is empty');
+    expect(() => resolveContext({ package: '' }, repo)).toThrow('--package is empty');
+    expect(() => resolveContext({ dir: '' }, repo)).toThrow('--dir is empty');
+  });
+
+  it('--dir naming a separate metadata dir inside an app repo takes settings from the repo config', () => {
+    const { repo } = appRepo({ promoteRequiresVersionCode: true });
+    const meta = join(repo, 'tmp-meta');
+    mkdirSync(meta);
+    const ctx = resolveContext({ dir: meta, package: PKG }, '/');
+    expect(ctx.metadataDir).toBe(meta);
+    expect(ctx.config.promoteRequiresVersionCode).toBe(true);
+  });
+
+  it('--dir with --package of a different app than the config in that dir is rejected', () => {
+    const { repo } = appRepo();
+    expect(() => resolveContext({ dir: repo, package: 'com.other' }, '/')).toThrow('does not match');
   });
 
   it('ad-hoc mode has no metadata dir for commands that need one', () => {

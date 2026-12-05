@@ -56,12 +56,13 @@ export function loadServiceAccount(
   env: NodeJS.ProcessEnv = process.env,
   run: Runner = defaultRunner,
 ): Record<string, unknown> {
-  const parsed: KeySource = source ? parseKeySource(source) : { kind: 'env', variable: ENV_KEY };
+  if (source !== undefined && source.trim() === '') throw new PlayCliError('key source is empty');
+  const parsed: KeySource = source !== undefined ? parseKeySource(source) : { kind: 'env', variable: ENV_KEY };
   if (parsed.kind === 'env') {
     const value = env[parsed.variable];
     if (!value) {
       throw new PlayCliError(
-        source
+        source !== undefined
           ? `env var ${parsed.variable} is empty or unset`
           : `no key: pass --key doppler:<project>/<config>/<SECRET>, set "key" in play.config.json, or set ${ENV_KEY}`,
       );

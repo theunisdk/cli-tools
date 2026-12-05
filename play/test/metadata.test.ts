@@ -62,15 +62,25 @@ describe('readListing', () => {
 });
 
 describe('listLocales', () => {
-  it('lists only locale-named directories, sorted', () => {
+  it('lists locale directories sorted, ignoring top-level files and dot entries', () => {
     const root = metadataDir({
       'play.config.json': '{}',
       'fr-FR/title.txt': 'x',
       'en-US/title.txt': 'x',
-      'images/x.png': 'x',
-      'README/x': 'x',
+      '.git/x': 'x',
     });
     expect(listLocales(root)).toEqual(['en-US', 'fr-FR']);
+  });
+
+  it('rejects a top-level folder that is not a locale (e.g. en_US)', () => {
+    const root = metadataDir({ 'en-US/title.txt': 'x', 'en_US/title.txt': 'x' });
+    expect(() => listLocales(root)).toThrow('unrecognised entries');
+    expect(() => listLocales(root)).toThrow('en_US');
+  });
+
+  it('rejects an unknown entry inside a locale folder', () => {
+    const root = metadataDir({ 'en-US/titel.txt': 'x' });
+    expect(() => listLocales(root)).toThrow('en-US/titel.txt');
   });
 });
 
@@ -83,6 +93,15 @@ describe('readChangelog', () => {
 });
 
 describe('readLocalImages', () => {
+  it('rejects a typo in the images folder instead of treating it as not managed', () => {
+    const root = metadataDir({
+      'en-US/images/phoneScreenshot/01.png': png({ width: 1080, height: 1920 }),
+      'en-US/images/featuregraphic.png': png({ width: 1024, height: 500 }),
+    });
+    expect(() => readLocalImages(root, 'en-US')).toThrow('phoneScreenshot, featuregraphic.png'.split(', ')[0]!);
+    expect(() => readLocalImages(root, 'en-US')).toThrow('featuregraphic.png');
+  });
+
   it('takes the upload MIME type from the bytes, not the extension', () => {
     const root = metadataDir({
       'en-US/images/phoneScreenshots/01.png': jpeg({ width: 1080, height: 1920 }),

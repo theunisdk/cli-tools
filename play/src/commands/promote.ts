@@ -79,6 +79,13 @@ export async function promote(s: Session, root: string, args: PromoteArgs, opts:
       releaseNotes,
     };
     const after = await s.api.updateTrack(editId, { track: args.to, releases: trackWithNewRelease(toReleases, release) });
+    const landed = (after.releases ?? []).find((r) => (r.versionCodes ?? []).includes(vc));
+    if (landed?.status !== release.status) {
+      throw new PlayCliError(
+        `Play's ${args.to} track after the update does not hold versionCode ${vc} as ${release.status} ` +
+          `(got: ${(after.releases ?? []).map(describeRelease).join('; ') || 'no releases'})`,
+      );
+    }
     for (const r of toReleases) s.io.out(`${args.to} before: ${describeRelease(r)}`);
     for (const r of after.releases ?? []) s.io.out(`${args.to} after:  ${describeRelease(r)}`);
     return [`${args.to}: add ${describeRelease(release)} with notes for ${releaseNotes.map((n) => n.language).join(', ')}`];

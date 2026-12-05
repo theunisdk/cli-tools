@@ -45,17 +45,30 @@ for file in "$SCRIPT_DIR"/*; do
 done
 
 # play: build as the invoking user (not root, so node_modules stays theirs), then install the bundle.
-if [ -d "$SCRIPT_DIR/play" ] && wanted play; then
-    echo "Building: play"
-    build="cd '$SCRIPT_DIR/play' && pnpm install --frozen-lockfile && pnpm build"
-    if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-        sudo -u "$SUDO_USER" -H bash -lc "$build"
-    else
-        bash -c "$build"
+# On a plain `install-utils.sh` a missing toolchain skips play with a warning; `install-utils.sh play` fails.
+install_play() {
+    local as_user=()
+    if [ "$(id -u)" -eq 0 ]; then
+        if [ -z "${SUDO_USER:-}" ] || [ "$SUDO_USER" = root ]; then
+            echo "play: refusing to build as root; run via sudo from your user, or use PREFIX=~/.local/bin without sudo" >&2
+            return 1
+        fi
+        as_user=(sudo -u "$SUDO_USER" -H)
     fi
+    local build='command -v node >/dev/null && command -v pnpm >/dev/null || { echo "play: needs node and pnpm on PATH" >&2; exit 3; }
+cd "$1" && pnpm install --frozen-lockfile && pnpm build'
+    echo "Building: play"
+    "${as_user[@]}" bash -lc "$build" _ "$SCRIPT_DIR/play" || return 1
     echo "Installing: play"
     install -m 755 "$SCRIPT_DIR/play/dist/play.cjs" "$PREFIX/play"
-    count=$((count + 1))
+}
+
+if [ -d "$SCRIPT_DIR/play" ] && wanted play; then
+    if install_play; then
+        count=$((count + 1))
+    elif [ ${#WANTED[@]} -eq 0 ]; then
+        echo "warning: play was not installed (see above); the other tools were" >&2
+    fi
 fi
 
 if [ ${#WANTED[@]} -gt 0 ] && [ "$count" -ne ${#WANTED[@]} ]; then

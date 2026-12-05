@@ -82,18 +82,26 @@ refuses to run without an explicit `--version-code`.
 
 ### How the config is found
 
-1. `--dir <path>`: looks for `<path>/play.config.json`, then `<path>/store/play/play.config.json`.
-   The config's folder becomes the metadata dir. If neither file exists, `<path>` is the metadata
-   dir and you must also pass `--package`.
-2. No `--dir` and no `--package`: walk up from the cwd and check `play.config.json` and
-   `store/play/play.config.json` in each folder. The first match wins.
-3. `--package <id>` with no `--dir`: ad-hoc mode. No config is searched for and there is no metadata
-   dir, so only `status` and `rollout` work. Add `--dir` for the other commands.
+`play` walks up from `--dir` (else from the cwd). In each folder it checks `play.config.json` and
+`store/play/play.config.json`, and the first match supplies the settings.
+
+- **Metadata dir:** the config's own folder. The exception is a `--dir` that holds no config itself,
+  for example a scratch copy inside an app repo. Then `--dir` is the metadata dir, and the settings
+  still come from the config above it.
+- **`--package` matches the config:** the config is used. This is how holodek's
+  `promoteRequiresVersionCode` holds even with `--package`.
+- **`--package` differs from the config:** if the config is in `--dir` itself, `play` fails.
+  Otherwise it prints a note, ignores that config, and runs in ad-hoc mode.
+- **No config found:** `--package <id>` gives ad-hoc mode. Without `--package`, `play` fails.
+- **Ad-hoc mode:** `changesNotSentForReview` is `false` (override with
+  `--changes-not-sent-for-review`) and `defaultLocale` is `en-US`. `promoteRequiresVersionCode` is
+  `true`, so `promote` always needs `--version-code`. With no `--dir`, there is no metadata dir, so
+  only `status` and `rollout` work.
 
 More rules:
 
-- If a config is found and `--package` differs from its `packageName`, `play` fails.
 - `--key` overrides the config's `key`.
+- An empty `--dir`, `--package`, `--key` or `--version-code` is an error. It never counts as "not given".
 - `--changes-not-sent-for-review` can only switch the setting on. It cannot turn off a config `true`.
 - Global options work before or after the command: `play status --dir ../app` works.
 
@@ -137,6 +145,10 @@ store/play/
 - A locale folder name must match `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`. Other folders are ignored.
 - **Trailing newline**: one trailing newline (`\n` or `\r\n`) is stripped on read. `pull` writes
   every file with one trailing newline. A second newline counts as content.
+- **Unrecognised entries are errors.** This covers a top-level folder that is not a locale
+  (`en_US`), an unknown file in a locale folder, and an unknown name under `images/`
+  (`phoneScreenshot/`, `featuregraphic.png`, `icon.webp`). A typo never passes as "not managed".
+  Dot files are ignored.
 - **Screenshot order** is filename byte order, the same order as `ls` and fastlane. Zero-pad your
   numbers: `01.png, 02.png, ... 10.png`, not `1.png, 10.png, 2.png`. Dotfiles are ignored. Any other
   non-PNG/JPEG file in a screenshot folder is an error.
@@ -206,6 +218,7 @@ play pull
 - It downloads original images (`=s0`) and fails if a download does not match Play's sha256.
 - It writes the notes of the newest production release as `<locale>/changelogs/<versionCode>.txt`.
 - It does not delete locale folders that are not live.
+- It reads and verifies everything before it writes, so a failed pull leaves the dir untouched.
 
 Commit or stash local edits before you run it.
 

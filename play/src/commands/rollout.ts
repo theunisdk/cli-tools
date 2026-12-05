@@ -41,6 +41,14 @@ export async function rollout(
     }
     const others = action.kind === 'complete' ? releases.filter((r) => r === current || r.status !== 'completed') : releases;
     const after = await s.api.updateTrack(editId, { track: trackName, releases: replaceRelease(others, current, next) });
+    const codes = (next.versionCodes ?? []).join(',');
+    const landed = (after.releases ?? []).find((r) => (r.versionCodes ?? []).join(',') === codes);
+    if (landed?.status !== next.status) {
+      throw new PlayCliError(
+        `Play's ${trackName} track after the update does not hold versionCodes ${codes} as ${next.status} ` +
+          `(got: ${(after.releases ?? []).map(describeRelease).join('; ') || 'no releases'})`,
+      );
+    }
     for (const r of after.releases ?? []) s.io.out(`${trackName} after: ${describeRelease(r)}`);
     return [`${trackName}: ${describeRelease(current)} -> ${describeRelease(next)}`];
   });

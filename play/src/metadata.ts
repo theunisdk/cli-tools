@@ -25,12 +25,38 @@ function isDir(p: string): boolean {
   return existsSync(p) && statSync(p).isDirectory();
 }
 
-/** Locale folders under the metadata root, sorted. */
+const LOCALE_ENTRIES = new Set([
+  'title.txt',
+  'short_description.txt',
+  'full_description.txt',
+  'video.txt',
+  'changelogs',
+  'images',
+]);
+
+/**
+ * Locale folders under the metadata root, sorted. An unrecognised folder or file anywhere in the
+ * layout is an error, so a typo (en_US, phoneScreenshot/, featuregraphic.png) is never read as "not managed".
+ */
 export function listLocales(root: string): string[] {
   if (!isDir(root)) throw new PlayCliError(`metadata dir ${root} does not exist`);
-  return readdirSync(root)
-    .filter((name) => LOCALE_RE.test(name) && isDir(join(root, name)))
-    .sort();
+  const locales: string[] = [];
+  const unknown: string[] = [];
+  for (const name of readdirSync(root)) {
+    if (name.startsWith('.') || !isDir(join(root, name))) continue;
+    if (!LOCALE_RE.test(name)) {
+      unknown.push(name);
+      continue;
+    }
+    locales.push(name);
+    for (const entry of readdirSync(join(root, name))) {
+      if (!entry.startsWith('.') && !LOCALE_ENTRIES.has(entry)) unknown.push(`${name}/${entry}`);
+    }
+  }
+  if (unknown.length) {
+    throw new PlayCliError(`unrecognised entries in ${root} (see the play README for the layout): ${unknown.join(', ')}`);
+  }
+  return locales.sort();
 }
 
 /** Reads a text file; strips one trailing newline. Undefined when the file does not exist. */
@@ -117,6 +143,15 @@ export function readLocalImages(root: string, locale: string): Map<ImageType, Lo
   const imagesDir = join(root, locale, 'images');
   const out = new Map<ImageType, LocalImage[]>();
   if (!isDir(imagesDir)) return out;
+  const unknown = readdirSync(imagesDir).filter((f) => {
+    if (f.startsWith('.')) return false;
+    if ((SCREENSHOT_TYPES as readonly string[]).includes(f)) return !isDir(join(imagesDir, f));
+    const base = f.replace(/\.[^.]+$/, '');
+    return !(SINGLE_IMAGE_TYPES as readonly string[]).includes(base) || !IMAGE_EXTS.has(extname(f).toLowerCase());
+  });
+  if (unknown.length) {
+    throw new PlayCliError(`${imagesDir}: unrecognised entries: ${unknown.join(', ')}`);
+  }
   for (const type of SINGLE_IMAGE_TYPES) {
     const matches = readdirSync(imagesDir).filter(
       (f) => f.replace(/\.[^.]+$/, '') === type && IMAGE_EXTS.has(extname(f).toLowerCase()),
