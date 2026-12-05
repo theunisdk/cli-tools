@@ -1,0 +1,160 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { main } from '../src/cli';
+import { findConfig, parseConfig, requireMetadataDir, resolveContext } from '../src/config';
+import { FakePlay } from './helpers/fakePlay';
+import { appRepo, captureIO, defaultConfig, PKG, tempDir, writeFiles } from './helpers/fixtures';
+
+const raw = (obj: Record<string, unknown>) => JSON.stringify(obj);
+
+describe('findConfig / resolveContext: discovery', () => {
+  it('walks up from a nested dir to store/play/play.config.json', () => {
+    const { repo, root } = appRepo();
+    const deep = join(repo, 'src', 'a', 'b');
+    mkdirSync(deep, { recursive: true });
+    expect(findConfig(deep)).toBe(join(root, 'play.config.json'));
+  });
+
+  it('uses the config dir as the metadata dir', () => {
+    const { repo, root } = appRepo();
+    const deep = join(repo, 'src');
+    mkdirSync(deep, { recursive: true });
+    const ctx = resolveContext({}, deep);
+    expect(ctx.metadataDir).toBe(root);
+    expect(ctx.config.packageName).toBe(PKG);
+  });
+
+  it('--dir pointing at the repo root finds store/play/play.config.json', () => {
+    const { repo, root } = appRepo();
+    expect(resolveContext({ dir: repo }, '/').metadataDir).toBe(root);
+  });
+
+  it('--dir without a config is an error naming --dir', () => {
+    const dir = tempDir();
+    expect(() => resolveContext({ dir }, '/')).toThrow(`no play.config.json found in --dir ${dir}`);
+  });
+
+  it('--dir that is not a directory is an error', () => {
+    expect(() => resolveContext({ dir: join(tempDir(), 'missing') }, '/')).toThrow('not a directory');
+  });
+
+  it('--key overrides the config key', () => {
+    const { repo } = appRepo({ key: 'env:FROM_CONFIG' });
+    expect(resolveContext({ key: 'env:FROM_FLAG' }, repo).config.key).toBe('env:FROM_FLAG');
+  });
+});
+
+describe('parseConfig', () => {
+  it('accepts a complete config', () => {
+    expect(parseConfig(raw({ ...defaultConfig }), 'p')).toEqual(defaultConfig);
+  });
+
+  it('rejects an unknown field', () => {
+    expect(() => parseConfig(raw({ ...defaultConfig, packagename: 'x' }), 'p')).toThrow('p: unknown field "packagename"');
+  });
+
+  it('rejects a field of the wrong type', () => {
+    expect(() => parseConfig(raw({ ...defaultConfig, changesNotSentForReview: 'true' }), 'p')).toThrow(
+      'p: "changesNotSentForReview" must be a boolean',
+    );
+  });
+
+  it('rejects a missing required field', () => {
+    const { defaultLocale: _omit, ...rest } = defaultConfig;
+    expect(() => parseConfig(raw(rest), 'p')).toThrow('p: missing required field "defaultLocale"');
+  });
+
+  it('rejects invalid JSON', () => {
+    expect(() => parseConfig('{', 'p')).toThrow('p: invalid JSON');
+  });
+});
+
+describe('--package', () => {
+  it('a --package that differs from the config is rejected', () => {
+    const { repo } = appRepo();
+    expect(() => resolveContext({ dir: repo, package: 'com.other' }, '/')).toThrow(
+      `--package com.other does not match`,
+    );
+  });
+
+  it('--package matching the config found walking up uses that config', () => {
+    const { repo, root } = appRepo({ promoteRequiresVersionCode: true });
+    const ctx = resolveContext({ package: PKG, key: 'env:K' }, repo);
+    expect(ctx.configPath).toBe(join(root, 'play.config.json'));
+    expect(ctx.config.promoteRequiresVersionCode).toBe(true);
+    expect(ctx.config.key).toBe('env:K');
+  });
+
+  it('--package for another app ignores the config found walking up and says so', async () => {
+    const { repo, root } = appRepo({ promoteRequiresVersionCode: true });
+    const ctx = resolveContext({ package: 'com.other' }, repo);
+    expect(ctx.configPath).toBeUndefined();
+    expect(ctx.metadataDir).toBeUndefined();
+    expect(ctx.ignoredConfig).toBe(join(root, 'play.config.json'));
+    expect(ctx.config.packageName).toBe('com.other');
+    const cap = captureIO();
+    const code = await main(['--package', 'com.other', '--key', 'env:K', 'status'], {
+      io: cap.io,
+      cwd: repo,
+      makeApi: () => new FakePlay(),
+    });
+    expect(code).toBe(0);
+    expect(cap.err.join('\n')).toContain('is for another package; not used');
+  });
+
+  it('ad-hoc --package without a config uses defaults', () => {
+    const ctx = resolveContext({ package: 'com.adhoc', key: 'env:K' }, tempDir());
+    expect(ctx).toEqual({
+      config: {
+        packageName: 'com.adhoc',
+        key: 'env:K',
+        changesNotSentForReview: false,
+        promoteRequiresVersionCode: false,
+        defaultLocale: 'en-US',
+      },
+      metadataDir: undefined,
+    });
+  });
+
+  it('ad-hoc mode has no metadata dir for commands that need one', () => {
+    expect(() => requireMetadataDir(resolveContext({ package: 'com.adhoc' }, tempDir()))).toThrow(
+      'this command needs a metadata directory',
+    );
+  });
+
+  it('ad-hoc status through the CLI builds the API for that package and key', async () => {
+    const cap = captureIO();
+    const made: [string, string | undefined][] = [];
+    const fake = new FakePlay({ tracks: [{ track: 'production', releases: [] }] });
+    const code = await main(['--package', 'com.adhoc', '--key', 'env:K', 'status'], {
+      io: cap.io,
+      cwd: tempDir(),
+      makeApi: (pkg, key) => {
+        made.push([pkg, key]);
+        return fake;
+      },
+    });
+    expect(code).toBe(0);
+    expect(made).toEqual([['com.adhoc', 'env:K']]);
+    expect(cap.out).toContain('track production: no releases');
+  });
+
+  it('a bad config field through the CLI exits 1 before building the API', async () => {
+    const repo = tempDir();
+    writeFiles(repo, { 'play.config.json': raw({ ...defaultConfig, extra: 1 }) });
+    const cap = captureIO();
+    let made = false;
+    const code = await main(['status'], {
+      io: cap.io,
+      cwd: repo,
+      makeApi: () => {
+        made = true;
+        return new FakePlay();
+      },
+    });
+    expect(code).toBe(1);
+    expect(made).toBe(false);
+    expect(cap.err.join('\n')).toContain('unknown field "extra"');
+  });
+});
