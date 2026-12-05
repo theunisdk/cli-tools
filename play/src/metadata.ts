@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import type { ImageType, Listing } from './api';
+import { CONFIG_FILE } from './config';
 import { PlayCliError } from './errors';
 
 export const LOCALE_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
@@ -25,6 +26,8 @@ function isDir(p: string): boolean {
   return existsSync(p) && statSync(p).isDirectory();
 }
 
+const LOCALE_DIRS = new Set(['changelogs', 'images']);
+const CHANGELOG_RE = /^(\d+|default)\.txt$/;
 const LOCALE_ENTRIES = new Set([
   'title.txt',
   'short_description.txt',
@@ -35,22 +38,36 @@ const LOCALE_ENTRIES = new Set([
 ]);
 
 /**
- * Locale folders under the metadata root, sorted. An unrecognised folder or file anywhere in the
- * layout is an error, so a typo (en_US, phoneScreenshot/, featuregraphic.png) is never read as "not managed".
+ * Locale folders under the metadata root, sorted. An unrecognised entry anywhere in the layout is an
+ * error, so a typo (en_US, defualt.txt, phoneScreenshot/, featuregraphic.png) is never read as "not managed".
  */
 export function listLocales(root: string): string[] {
   if (!isDir(root)) throw new PlayCliError(`metadata dir ${root} does not exist`);
   const locales: string[] = [];
   const unknown: string[] = [];
   for (const name of readdirSync(root)) {
-    if (name.startsWith('.') || !isDir(join(root, name))) continue;
+    if (name.startsWith('.')) continue;
+    if (!isDir(join(root, name))) {
+      if (name !== CONFIG_FILE) unknown.push(name);
+      continue;
+    }
     if (!LOCALE_RE.test(name)) {
-      unknown.push(name);
+      unknown.push(`${name}/`);
       continue;
     }
     locales.push(name);
     for (const entry of readdirSync(join(root, name))) {
-      if (!entry.startsWith('.') && !LOCALE_ENTRIES.has(entry)) unknown.push(`${name}/${entry}`);
+      if (entry.startsWith('.')) continue;
+      const path = join(root, name, entry);
+      if (!LOCALE_ENTRIES.has(entry)) {
+        unknown.push(`${name}/${entry}`);
+      } else if (LOCALE_DIRS.has(entry) !== isDir(path)) {
+        unknown.push(`${name}/${entry} (expected a ${LOCALE_DIRS.has(entry) ? 'folder' : 'file'})`);
+      } else if (entry === 'changelogs') {
+        for (const log of readdirSync(path)) {
+          if (!log.startsWith('.') && !CHANGELOG_RE.test(log)) unknown.push(`${name}/changelogs/${log}`);
+        }
+      }
     }
   }
   if (unknown.length) {

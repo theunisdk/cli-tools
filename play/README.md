@@ -145,17 +145,22 @@ store/play/
 - A locale folder name must match `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`. Any other folder is an error; dot folders are ignored.
 - **Trailing newline**: one trailing newline (`\n` or `\r\n`) is stripped on read. `pull` writes
   every file with one trailing newline. A second newline counts as content.
-- **Unrecognised entries are errors.** This covers a top-level folder that is not a locale
-  (`en_US`), an unknown file in a locale folder, and an unknown name under `images/`
-  (`phoneScreenshot/`, `featuregraphic.png`, `icon.webp`). A typo never passes as "not managed".
-  Dot files are ignored.
+- **Unrecognised entries are errors.** Each error names the path. They cover:
+  - a top-level file other than `play.config.json` (for example a misplaced `title.txt`);
+  - a top-level folder that is not a locale (`en_US`);
+  - an unknown file in a locale folder, or a `changelogs`/`images` that is a file, not a folder;
+  - a changelog not named `<versionCode>.txt` or `default.txt` (`defualt.txt`, `1005.tx`);
+  - an unknown name under `images/` (`phoneScreenshot/`, `featuregraphic.png`, `icon.webp`).
+
+  A typo is never read as "not managed", and never makes `default.txt`'s notes go out in place of
+  a misnamed `N.txt`. Dot files are ignored.
 - **Screenshot order** is filename byte order, the same order as `ls` and fastlane. Zero-pad your
   numbers: `01.png, 02.png, ... 10.png`, not `1.png, 10.png, 2.png`. Dotfiles are ignored. Any other
   non-PNG/JPEG file in a screenshot folder is an error.
 - A missing image file or folder, or an empty screenshot folder, means `play` does not manage that
   type. The live images are left alone.
 - **Changelog lookup** for version code N: `<locale>/changelogs/N.txt`, else
-  `<locale>/changelogs/default.txt`.
+  `<locale>/changelogs/default.txt`. Files in `changelogs/` must match `^(\d+|default)\.txt$`.
 - **Which locales need notes**: every locale folder in the metadata dir, including listing-only
   ones. Each must have `N.txt` or `default.txt`. `defaultLocale` must have a folder. Notes are sent
   for exactly these locales.

@@ -78,6 +78,37 @@ describe('listLocales', () => {
     expect(() => listLocales(root)).toThrow('en_US');
   });
 
+  it('rejects a top-level file other than play.config.json, naming it', () => {
+    const root = metadataDir({ 'play.config.json': '{}', 'en-US/title.txt': 'x', 'title.txt': 'misplaced' });
+    expect(() => listLocales(root)).toThrow(/unrecognised entries in .*: title\.txt$/);
+  });
+
+  it.each(['defualt.txt', '123.tx', '12a.txt', 'default.md', 'notes/'])(
+    'rejects changelogs/%s instead of falling back to default.txt',
+    (name) => {
+      const files = name.endsWith('/')
+        ? { 'en-US/changelogs/default.txt': 'x', [`en-US/changelogs/${name}x.txt`]: 'x' }
+        : { 'en-US/changelogs/default.txt': 'x', [`en-US/changelogs/${name}`]: 'x' };
+      const root = metadataDir(files);
+      expect(() => listLocales(root)).toThrow(`en-US/changelogs/${name.replace(/\/$/, '')}`);
+    },
+  );
+
+  it('accepts changelogs named <versionCode>.txt and default.txt, and dot files', () => {
+    const root = metadataDir({
+      'en-US/changelogs/default.txt': 'x',
+      'en-US/changelogs/1005.txt': 'x',
+      'en-US/changelogs/.DS_Store': 'x',
+    });
+    expect(listLocales(root)).toEqual(['en-US']);
+  });
+
+  it('rejects changelogs or images that is a file, not a folder', () => {
+    const root = metadataDir({ 'en-US/changelogs': 'x', 'en-US/images': 'x' });
+    expect(() => listLocales(root)).toThrow('en-US/changelogs (expected a folder)');
+    expect(() => listLocales(root)).toThrow('en-US/images (expected a folder)');
+  });
+
   it('rejects an unknown entry inside a locale folder', () => {
     const root = metadataDir({ 'en-US/titel.txt': 'x' });
     expect(() => listLocales(root)).toThrow('en-US/titel.txt');

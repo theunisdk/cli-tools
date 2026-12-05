@@ -149,6 +149,7 @@ export function buildProgram(deps: Deps): Command {
           rollout: fraction,
           defaultLocale: ctx.config.defaultLocale,
           promoteRequiresVersionCode: ctx.config.promoteRequiresVersionCode,
+          adHoc: ctx.configPath === undefined,
         },
         mutationOpts(cmd, ctx),
       );

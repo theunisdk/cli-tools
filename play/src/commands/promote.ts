@@ -19,13 +19,17 @@ export interface PromoteArgs {
   rollout?: number;
   defaultLocale: string;
   promoteRequiresVersionCode: boolean;
+  /** True when no play.config.json applies; ad-hoc mode always requires --version-code. */
+  adHoc?: boolean;
 }
 
 export async function promote(s: Session, root: string, args: PromoteArgs, opts: MutationOptions): Promise<MutationOutcome> {
   if (args.from === args.to) throw new PlayCliError('--from and --to must differ');
   if (args.promoteRequiresVersionCode && !args.versionCode) {
     throw new PlayCliError(
-      'this app sets promoteRequiresVersionCode: pass --version-code N (its internal track can carry builds that must never be promoted)',
+      args.adHoc
+        ? 'ad-hoc mode (no play.config.json) requires --version-code N to promote'
+        : 'this app sets promoteRequiresVersionCode: pass --version-code N (its internal track can carry builds that must never be promoted)',
     );
   }
   precheckChangelogs(root, args.versionCode);

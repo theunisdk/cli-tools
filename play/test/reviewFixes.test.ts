@@ -34,7 +34,7 @@ describe('ad-hoc mode cannot promote without --version-code', () => {
     const dir = metadataDir(notesFiles);
     const { code, cap } = await runCli(['--package', 'com.holodek', '--key', 'env:K', '--dir', dir, 'promote', '--commit'], api, '/');
     expect(code).toBe(1);
-    expect(cap.text()).toContain('pass --version-code');
+    expect(cap.text()).toContain('ad-hoc mode (no play.config.json) requires --version-code');
     expect(api.calls).toEqual([]);
   });
 
@@ -115,3 +115,22 @@ describe('the track Play returns must hold what was sent', () => {
   });
 });
 
+
+describe('a changelog typo never sends default.txt instead', () => {
+  it('promote --version-code 1005 with changelogs/1005.tx fails before any API call', async () => {
+    const api = fake();
+    const { repo } = appRepo({}, { 'en-US/changelogs/default.txt': 'Generic\n', 'en-US/changelogs/1005.tx': 'Real notes\n' });
+    const { code, cap } = await runCli(['promote', '--version-code', '1005'], api, repo);
+    expect(code).toBe(1);
+    expect(cap.text()).toContain('en-US/changelogs/1005.tx');
+    expect(api.calls).toEqual([]);
+  });
+
+  it('with a config, the promote refusal names the app setting, not ad-hoc mode', async () => {
+    const { repo } = appRepo({ promoteRequiresVersionCode: true }, notesFiles);
+    const { code, cap } = await runCli(['promote'], fake(), repo);
+    expect(code).toBe(1);
+    expect(cap.text()).toContain('this app sets promoteRequiresVersionCode');
+    expect(cap.text()).not.toContain('ad-hoc');
+  });
+});
