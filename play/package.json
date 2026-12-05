@@ -1,0 +1,28 @@
+{
+  "name": "play-cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Google Play Developer API CLI: promote, rollout, release notes, store listing and images",
+  "type": "module",
+  "bin": {
+    "play": "dist/play.cjs"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/bin.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/play.cjs --banner:js='#!/usr/bin/env node'",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@googleapis/androidpublisher": "^42.4.0",
+    "commander": "^15.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

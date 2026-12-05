@@ -65,6 +65,21 @@ pdf2md /path/to/pdfs/
 
 **Requires:** `poppler-utils` (`sudo apt install poppler-utils`)
 
+### play
+
+Drives the Google Play Developer API for our Expo/EAS apps after EAS has uploaded a build to the internal track: track status, promote internal to production with a staged rollout, per-locale release notes, store listing text, screenshots and feature graphic. Each app keeps its config and fastlane-style metadata in `store/play/`. Every mutating command is validate-only unless you pass `--commit`.
+
+```bash
+cd ~/dev/noldor/rebleep
+play status
+play promote --version-code 1005 --rollout 0.1            # validate only
+play promote --version-code 1005 --rollout 0.1 --commit
+```
+
+See [play/README.md](play/README.md) for setup, the config file and every command.
+
+**Requires:** Node.js 20+ and `pnpm` (to build), `doppler` (for the service-account key)
+
 ### transcribe
 
 Transcribes audio files to text using the OpenAI Whisper API. Handles format conversion and automatically splits large files into chunks to stay within API size limits.
@@ -82,12 +97,19 @@ export OPENAI_API_KEY='your-api-key'
 
 ## Installation
 
-Clone the repository and run the installer. It copies all tools to `/usr/local/bin` so they're available globally.
+Clone the repository and run the installer. It copies all tools to `/usr/local/bin` so they're available globally. `play` is built with pnpm (as you, not root) and installed as a single bundled file.
 
 ```bash
 git clone <repo-url>
 cd cli-utils
 sudo bash install-utils.sh
+```
+
+Install only some tools, or install without sudo into a directory on your `PATH`:
+
+```bash
+sudo bash install-utils.sh play
+PREFIX=~/.local/bin bash install-utils.sh play
 ```
 
 To install a single tool manually:
@@ -112,7 +134,7 @@ Not all dependencies are required — each tool only needs its specific ones (li
 Remove any tool by deleting it from `/usr/local/bin`:
 
 ```bash
-sudo rm /usr/local/bin/{cleanZoneFiles,initClaudeSettings,md2pdf,packme,pdf2md,transcribe}
+sudo rm /usr/local/bin/{cleanZoneFiles,initClaudeSettings,md2pdf,packme,pdf2md,play,transcribe}
 ```
 
 ## License
