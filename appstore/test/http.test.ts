@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { AscApiError, AscCliError } from '../src/errors';
+import { AscApiError, AscCliError, AscUnreadResultError, writeOutcome } from '../src/errors';
 import { AscHttp, BASE_URL, type HttpDeps, type HttpOptions, type UploadOperation } from '../src/http';
 import type { ApiKey } from '../src/key';
 
@@ -187,6 +187,15 @@ describe('AscHttp.request', () => {
   it('a 2xx body that is not JSON is an error, not undefined', async () => {
     const { http } = harness([text('<html>', 200)]);
     await expect(http.request('GET', '/v1/a')).rejects.toThrow('GET /v1/a: HTTP 200 with a body that is not JSON');
+  });
+  it('a write answered 2xx with a body that is not JSON was applied', async () => {
+    const err = await harness([text('<html>', 200)]).http.write('PATCH', '/v1/a', {}).catch((e: unknown) => e);
+    expect((err as Error).message).toBe('PATCH /v1/a: HTTP 200 with a body that is not JSON');
+    expect(writeOutcome(err)).toBe('applied');
+  });
+  it('a GET answered 2xx with a body that is not JSON is unmarked', async () => {
+    const err = await harness([text('<html>', 200)]).http.request('GET', '/v1/a').catch((e: unknown) => e);
+    expect(err).not.toBeInstanceOf(AscUnreadResultError);
   });
 });
 
@@ -418,6 +427,48 @@ describe('AscHttp timeouts', () => {
   });
   it('an error body that stalls still names the request and the status', async () => {
     await expect(stalling('body', 409).write('PATCH', '/v1/a', {})).rejects.toThrow(new AscCliError(`PATCH /v1/a: ${bodyStalled(409)}`));
+  });
+  it.each([
+    [200, 'applied'],
+    [409, 'not applied'],
+    [502, 'unknown'],
+  ])('a write whose body stalls after HTTP %i is marked %s', async (status, outcome) => {
+    const err = await stalling('body', status).write('PATCH', '/v1/a', {}).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AscUnreadResultError);
+    expect(writeOutcome(err)).toBe(outcome);
+  });
+  it('a write whose fetch fails with a network error is unknown', async () => {
+    const http = withFetch(async () => {
+      throw new TypeError('fetch failed');
+    });
+    expect(writeOutcome(await http.write('PATCH', '/v1/a', {}).catch((e: unknown) => e))).toBe('unknown');
+  });
+  it('a body read that fails without a timeout keeps its message, and marks a write by its status', async () => {
+    const reset = (status: number) =>
+      withFetch(async () => new Response(new ReadableStream<Uint8Array>({ start: (c) => c.error(new TypeError('terminated')) }), { status }));
+    const write = await reset(200).write('PATCH', '/v1/a', {}).catch((e: unknown) => e);
+    expect((write as Error).message).toBe('terminated');
+    expect(writeOutcome(write)).toBe('applied');
+    expect(writeOutcome(await reset(409).write('PATCH', '/v1/a', {}).catch((e: unknown) => e))).toBe('not applied');
+    const get = await reset(200).getOne('/v1/a').catch((e: unknown) => e);
+    expect(get).toBeInstanceOf(TypeError);
+    expect((get as Error).message).toBe('terminated');
+  });
+  it('a write answered 2xx with a collection where one resource was expected was applied', async () => {
+    const http = withFetch(async () => new Response(JSON.stringify({ data: [] }), { status: 200 }));
+    const err = await http.write('PATCH', '/v1/a', {}).catch((e: unknown) => e);
+    expect((err as Error).message).toBe('PATCH /v1/a: expected a single resource in the response');
+    expect(writeOutcome(err)).toBe('applied');
+  });
+  it('a write with no answer at all is unknown', async () => {
+    expect(writeOutcome(await stalling('reply').write('PATCH', '/v1/a', {}).catch((e: unknown) => e))).toBe('unknown');
+  });
+  it('a GET whose body stalls is an unmarked AscCliError, as before', async () => {
+    const err = await stalling('body').getOne('/v1/a').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AscCliError);
+    expect(err).not.toBeInstanceOf(AscUnreadResultError);
+    expect((err as Error).name).toBe('AscCliError');
+    expect((err as Error).message).toBe(`GET /v1/a: ${bodyStalled(200)}`);
   });
   it('a 429 whose body stalls is still retried', async () => {
     let calls = 0;

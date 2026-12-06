@@ -1,6 +1,8 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { WRITE_METHODS } from '../src/api';
+import { createAscApi, WRITE_METHODS } from '../src/api';
 import { AscApiError, AscCliError } from '../src/errors';
+import { AscHttp } from '../src/http';
 import { submit, type SubmitOptions } from '../src/commands/submit';
 import { FakeAsc, type FakeSeed, IPHONE_GROUP } from './helpers/fakeAsc';
 import { appRepo, runCli, session, standardSeed } from './helpers/fixtures';
@@ -425,6 +427,94 @@ describe('submit: resubmit after App Review rejects the version', () => {
       expect(msg).toContain('items it-1 are still REJECTED');
       expect(msg).toContain(`(${NOT_RESUBMITTED}; resolved: true was accepted for it-1 (App Store Connect reports it REJECTED); ${FINISH})`);
       expect(fake.submissions[0]!.state).toBe('UNRESOLVED_ISSUES');
+    });
+
+    describe('the outcome of a PATCH whose answer could not be used comes from its status', () => {
+      const KEY = { keyId: 'KEYID123', issuerId: 'issuer-uuid', privateKey: generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey };
+      type Reply = (signal: AbortSignal) => Response | Promise<Response>;
+      const stalledBody = (status: number): Reply => (signal) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              c.enqueue(new TextEncoder().encode('{"da'));
+              signal.addEventListener('abort', () => c.error(signal.reason), { once: true });
+            },
+          }),
+          { status },
+        );
+      const noBody: Reply = () => new Response(null, { status: 204 });
+      const notJson: Reply = () => new Response('<html>', { status: 200 });
+      const resetBody = (status: number): Reply => () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              c.error(new TypeError('terminated'));
+            },
+          }),
+          { status },
+        );
+      const noAnswer: Reply = (signal) =>
+        new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      const stateless: Reply = () => new Response(JSON.stringify({ data: { type: 'reviewSubmissions', id: 'sub-r', attributes: {} } }), { status: 200 });
+
+      /** The error the real HTTP and API layers throw when App Store Connect answers the PATCH with `reply`. */
+      async function realError(call: 'resolve' | 'submit', reply: Reply): Promise<unknown> {
+        const http = new AscHttp(KEY, { readOnly: false, timeoutMs: 50 }, { fetch: async (_input, init) => reply(init!.signal!), sleep: async () => {}, now: () => NOW });
+        const api = createAscApi(http, 'app-1');
+        const pending = call === 'resolve' ? api.resolveReviewSubmissionItem('it-1') : api.submitReviewSubmission('sub-r');
+        return pending.then(
+          () => {
+            throw new Error('expected the PATCH to fail');
+          },
+          (err: unknown) => err,
+        );
+      }
+
+      const RESOLVED_UNREAD = 'resolved: true was accepted for it-1, but its result was not read';
+      const ACCEPTED = 'resolved: true was accepted for it-1 (App Store Connect reports it READY_FOR_REVIEW); ';
+      const RESUBMITTED_UNREAD = `submitted: true was accepted for review submission sub-r, but its result was not read; ${ACCEPTED}check \`appstore status\`: WAITING_FOR_REVIEW or IN_REVIEW means it was resubmitted; UNRESOLVED_ISSUES means re-run \`appstore submit --commit\``;
+      const MAYBE_RESUBMITTED = 'review submission sub-r may or may not have been resubmitted; check `appstore status` before re-running';
+
+      it.each([
+        ['a 2xx whose body stalls was applied', stalledBody(200), 'HTTP 200, but the response body was not complete', RESOLVED_UNREAD],
+        ['a 2xx with no body was applied', noBody, 'PATCH /v1/reviewSubmissionItems/it-1 returned no item', RESOLVED_UNREAD],
+        ['a 2xx whose body is not JSON was applied', notJson, 'HTTP 200 with a body that is not JSON', RESOLVED_UNREAD],
+        ['a 2xx whose body read fails was applied', resetBody(200), 'terminated', RESOLVED_UNREAD],
+        ['a 4xx whose body stalls was not applied', stalledBody(409), 'HTTP 409, but the response body was not complete', 'it-1 was not marked resolved'],
+        ['a 4xx whose body read fails was not applied', resetBody(409), 'terminated', 'it-1 was not marked resolved'],
+        ['a 5xx whose body stalls may or may not have applied', stalledBody(502), 'HTTP 502, but the response body was not complete', 'it-1 may or may not have been marked resolved'],
+        ['no answer at all may or may not have applied', noAnswer, 'no response after 0.05s', 'it-1 may or may not have been marked resolved'],
+      ])('resolve: %s', async (_name, reply, cause, self) => {
+        const fake = rejected().failOn('resolveReviewSubmissionItem', await realError('resolve', reply));
+        const msg = await errorOf(fake);
+        expect(msg).toContain(cause);
+        expect(msg).toContain(`(${NOT_RESUBMITTED}; ${self}; ${FINISH})`);
+        expect(fake.writes()).toEqual(['resolveReviewSubmissionItem']);
+      });
+
+      it.each([
+        ['a 2xx whose body stalls was applied', stalledBody(200), 'HTTP 200, but the response body was not complete', RESUBMITTED_UNREAD],
+        ['a 2xx with no body was applied', noBody, 'PATCH /v1/reviewSubmissions/sub-r returned no submission', RESUBMITTED_UNREAD],
+        ['a 2xx whose body lacks a state was applied', stateless, 'App Store Connect returned no state for review submission sub-r', RESUBMITTED_UNREAD],
+        ['a 2xx whose body is not JSON was applied', notJson, 'HTTP 200 with a body that is not JSON', RESUBMITTED_UNREAD],
+        ['a 2xx whose body read fails was applied', resetBody(200), 'terminated', RESUBMITTED_UNREAD],
+        ['a 4xx whose body stalls was not applied', stalledBody(409), 'HTTP 409, but the response body was not complete', `${NOT_RESUBMITTED}; ${ACCEPTED}${FINISH}`],
+        ['a 4xx whose body read fails was not applied', resetBody(409), 'terminated', `${NOT_RESUBMITTED}; ${ACCEPTED}${FINISH}`],
+        ['a 5xx whose body stalls may or may not have applied', stalledBody(502), 'HTTP 502, but the response body was not complete', `${MAYBE_RESUBMITTED}; ${ACCEPTED}${FINISH}`],
+        ['no answer at all may or may not have applied', noAnswer, 'no response after 0.05s', `${MAYBE_RESUBMITTED}; ${ACCEPTED}${FINISH}`],
+      ])('submit: %s', async (_name, reply, cause, state) => {
+        const fake = rejected().failOn('submitReviewSubmission', await realError('submit', reply));
+        const msg = await errorOf(fake);
+        expect(msg).toContain(cause);
+        expect(msg).toContain(`(${state})`);
+      });
+
+      it('submit: a 2xx it could not read does not tell the user to submit again', async () => {
+        const msg = await errorOf(rejected().failOn('submitReviewSubmission', await realError('submit', noBody)));
+        expect(msg).not.toContain(FINISH);
+        expect(msg).not.toContain('may or may not');
+        expect(msg).not.toContain('should still be UNRESOLVED_ISSUES');
+      });
     });
 
     it('an ok submit response that did not resubmit is an error', async () => {

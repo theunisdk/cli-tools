@@ -354,9 +354,13 @@ and the preflight above still runs.
 
 The run prints the state App Store Connect reports for each item after `resolved: true`. If a step
 fails under `--commit`, the error names the items App Store Connect accepted `resolved: true` for,
-and says whether the submission was resubmitted. A timeout or a 5xx may have applied: check
-`appstore status` first. Re-run `appstore submit --commit` to finish (an item no longer `REJECTED`
-is not marked again), or resubmit it from App Review in App Store Connect.
+and says whether the submission was resubmitted. A 2xx whose result could not be read (its body
+stalled, was empty or was unusable) was applied, and a 4xx was not, even when its error body
+stalled. Only a 5xx, or no answer at all, may or may not have applied: check `appstore status`
+first. After a resubmit whose 2xx was not read, `WAITING_FOR_REVIEW` or `IN_REVIEW` in
+`appstore status` means it was resubmitted; `UNRESOLVED_ISSUES` means re-run. Otherwise re-run
+`appstore submit --commit` to finish (an item no longer `REJECTED` is not marked again), or
+resubmit it from App Review in App Store Connect.
 
 ### `release`
 

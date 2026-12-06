@@ -1,4 +1,4 @@
-import { AscApiError, AscCliError, type AscErrorItem } from './errors';
+import { AscApiError, AscCliError, AscUnreadResultError, type AscErrorItem, describeError, outcomeOfStatus } from './errors';
 import { makeToken, type Token } from './jwt';
 import type { ApiKey } from './key';
 
@@ -141,9 +141,13 @@ export class AscHttp {
     try {
       return await read(res);
     } catch (err) {
-      if ((err as Error).name !== 'TimeoutError') throw err;
+      if ((err as Error).name !== 'TimeoutError') {
+        if (!isWrite) throw err;
+        throw new AscUnreadResultError(describeError(err), outcomeOfStatus(res.status));
+      }
       const outcome = isWrite && res.ok ? '; the write went through, but its result was not read' : '';
-      throw new AscCliError(`${what}: HTTP ${res.status}, but the response body was not complete ${this.timeout} after the request was sent${outcome}`);
+      const message = `${what}: HTTP ${res.status}, but the response body was not complete ${this.timeout} after the request was sent${outcome}`;
+      throw isWrite ? new AscUnreadResultError(message, outcomeOfStatus(res.status)) : new AscCliError(message);
     }
   }
 
@@ -181,7 +185,8 @@ export class AscHttp {
       try {
         return JSON.parse(text) as Document;
       } catch {
-        throw new AscCliError(`${method} ${shown}: HTTP ${res.status} with a body that is not JSON`);
+        const message = `${method} ${shown}: HTTP ${res.status} with a body that is not JSON`;
+        throw isWrite ? new AscUnreadResultError(message, 'applied') : new AscCliError(message);
       }
     }
   }
@@ -216,7 +221,7 @@ export class AscHttp {
   async write(method: 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<Resource | undefined> {
     const doc = await this.request(method, path, { body });
     if (!doc || doc.data === null || doc.data === undefined) return undefined;
-    if (Array.isArray(doc.data)) throw new AscCliError(`${method} ${path}: expected a single resource in the response`);
+    if (Array.isArray(doc.data)) throw new AscUnreadResultError(`${method} ${path}: expected a single resource in the response`, 'applied');
     return doc.data;
   }
 
