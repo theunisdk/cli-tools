@@ -17,7 +17,6 @@ describe('status', () => {
     const s = session(fake);
     await status(s, { limit: 5 });
     expect(s.cap.out).toEqual([
-      'Example (com.example.app, ascAppId 1234567890, primary locale en-US)',
       'editable version: 2.0.0; live version: 1.0.0',
       'version 2.0.0 [PREPARE_FOR_SUBMISSION] releaseType=AFTER_APPROVAL created 2026-12-01',
       '  build: none attached',
@@ -56,7 +55,6 @@ describe('status', () => {
     const s = session(fake);
     await status(s, { limit: 5 });
     expect(s.cap.out).toEqual([
-      'Example (com.example.app, ascAppId 1234567890, primary locale en-US)',
       'editable version: none; live version: none',
       'version 2.0.0 [PENDING_DEVELOPER_RELEASE] releaseType=SCHEDULED earliestReleaseDate=2027-01-01T08:00:00Z created 2026-12-01',
       '  build 11 (VALID, expired, uploaded 2026-11-30)',
@@ -70,7 +68,6 @@ describe('status', () => {
     const s = session(fake);
     await status(s, { limit: 5 });
     expect(s.cap.out).toEqual([
-      'Example (com.example.app, ascAppId 1234567890, primary locale en-US)',
       'editable version: none; live version: none',
       '  (App Store Connect returned no iOS versions)',
       'open review submissions: none',

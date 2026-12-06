@@ -114,7 +114,7 @@ store/appstore/
   screenshots/
     en-US/
       IPHONE_DYNAMIC_ISLAND_LARGE_PROFILE/01-home.png  02-play.png ...
-      IPAD_13_PROFILE/01-home.png ...
+      IPAD_13_PROFILE/01-home.png ...  pulled.json   (written by pull --screenshots)
 ```
 
 Rules:
@@ -146,13 +146,35 @@ from `appAssetLibraryRefData` at runtime. An unknown group name is an error that
 ones.
 
 - Display order is filename order (byte order, so zero-pad: `01-`, `02-`).
-- A group folder that is absent leaves that group's live screenshots alone. An empty group folder
-  is an error, because a group cannot be emptied.
+- **Only the groups that have a folder are managed.** With no `screenshots/` folder, or no folder
+  for a locale or a group, those live screenshots are left alone: `push-screenshots` names each
+  such live group in a note and prints `No changes` for it. An empty group folder is an error,
+  because a group cannot be emptied. A folder name that is not a known placement group
+  (`IPAD_13_PROFLE`, `ipad_13_profile`) or not a locale (`en_US`) is an error, never "not managed".
 - **How "unchanged" is decided.** App Store Connect never serves the uploaded bytes back, only
-  re-encoded renditions. A live image counts as the local file when its `fileName` and `fileSize`
-  match. Every image `appstore` uploads also gets `sha256:<first 16 hex>` in its reference name;
-  when that tag is present, it must match too. An unchanged group is skipped. A group whose images
-  are only reordered gets a new order and no uploads. Otherwise only the new images are uploaded.
+  re-encoded renditions, and the App Asset Library exposes no checksum of the original. A live
+  image counts as the local file when either:
+  - the group's `pulled.json` says `pull` wrote exactly these bytes (by sha256) for that live image;
+    or
+  - its `fileName` and `fileSize` match the local file. Every image `appstore` uploads also gets
+    `sha256:<first 16 hex>` in its reference name; when that tag is present, it must match too.
+
+  An unchanged group is skipped. A group whose images are only reordered (renamed) gets a new
+  order and no uploads. Otherwise only the new or edited images are uploaded, and the live images
+  no local file maps to are removed.
+- **`pulled.json`** is written by `pull --screenshots` into each group folder, and only `pull`
+  should write it. Each entry names the file pull wrote, the sha256 of its bytes, and the live
+  image (`imageId`, `fileName`, `fileSize`) it came from. A file still maps to its live image
+  after a rename, so renaming reorders. Once the file's bytes change, the entry no longer applies
+  and the file is uploaded as a new image. Entries for deleted files are ignored. Leave it in the
+  repo: deleting it turns every pulled rendition into a new image. A `pulled.json` that does not
+  parse, or whose entries lack a field, is an error.
+- A pulled rendition is never uploaded. If its live image has left the group since the pull
+  (replaced in the App Store Connect web UI, say), `push-screenshots` stops with an error naming
+  the file: replace it with the original, or pull again. For the same reason the upload checks
+  (size, alpha, extension) skip pulled renditions and apply to every other file.
+- `pull` writes each group into a hidden `.<GROUP>.pulling` folder and then swaps it in. If one is
+  left behind, a pull was interrupted: `push-screenshots` stops until you delete it or pull again.
 - With `--commit`, a group is changed in this order:
   1. Upload every new image and wait for App Store Connect to process it (a FAILED image stops the
      run before any placement changes).
@@ -160,8 +182,9 @@ ones.
   3. Place the new images.
   4. Set the order.
   5. Re-read the group and check it matches.
-- `pull --screenshots` downloads renditions, not the originals. Keep the original files in the
-  repo: pushing renditions would replace every screenshot.
+- `pull --screenshots` downloads renditions, not the originals, and writes `pulled.json` so that
+  pushing them right back gives `No changes`. To replace a screenshot, overwrite its file with the
+  new original.
 
 ## Commands
 
@@ -197,7 +220,9 @@ copyright, categories and review information (never the demo password). The app 
 the appInfo that goes with that version. Everything is read before anything is written, so a failed
 pull leaves the dir as it was. Pull never deletes a local locale folder that is not live; it names
 it, and `push-listing` would add that locale. A pull into a clean dir followed by `push-listing`
-gives `No changes`.
+gives `No changes`. With `--screenshots`, it replaces each live group's folder with that group's
+renditions and its `pulled.json` (see [Screenshots](#screenshots)); a pull into a clean dir
+followed by `push-screenshots` gives `No changes`.
 
 ### `push-listing`
 
@@ -235,7 +260,9 @@ appstore push-screenshots [--version 2.5.2] [--commit]
 ```
 
 See [Screenshots](#screenshots). Every set is checked against the asset library specs before
-anything is written. It needs an editable version.
+anything is written. `--commit` needs an editable version, unless there are no screenshot folders
+and so nothing to write. Without `--commit`, it diffs any version read-only: the one `--version`
+names, else the editable one, else the live one.
 
 ### `version`
 

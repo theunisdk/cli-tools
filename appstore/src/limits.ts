@@ -61,13 +61,14 @@ export function checkReleaseNotes(locale: string, text: string, file: string): s
 }
 
 /** Checks a set against its placement group: count, and each image against one of the group's specs. */
-export function checkScreenshotSet(where: string, group: ScreenshotGroup, images: LocalImage[]): string[] {
+/** The count is checked over `images`; the specs over `toCheck`. */
+export function checkScreenshotSet(where: string, group: ScreenshotGroup, images: LocalImage[], toCheck: LocalImage[] = images): string[] {
   const problems: string[] = [];
   if (images.length > group.maxCount) {
     problems.push(`${where}: ${images.length} screenshots (max ${group.maxCount} for ${group.id})`);
   }
   const allowed = group.specs.map((s) => `${s.minWidth === s.maxWidth ? s.minWidth : `${s.minWidth}-${s.maxWidth}`}x${s.minHeight === s.maxHeight ? s.minHeight : `${s.minHeight}-${s.maxHeight}`}`);
-  for (const img of images) {
+  for (const img of toCheck) {
     const info = inspectImage(img.data);
     if (!info) {
       problems.push(`${img.path}: not a readable PNG or JPEG`);

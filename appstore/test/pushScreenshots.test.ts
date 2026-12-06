@@ -323,11 +323,11 @@ describe('push-screenshots: refusals and notes', () => {
     expect(fake.calls).toEqual([]);
   });
 
-  it('no screenshots dir -> error before any API call', async () => {
-    const fake = liveFake([]);
-    await expect(pushScreenshots(session(fake), metadataDir({ 'en-US/name.txt': 'x' }), commit)).rejects.toThrow(
-      'no screenshots under',
-    );
-    expect(fake.calls).toEqual([]);
+  it('no screenshots dir -> No changes, live left alone', async () => {
+    const fake = liveFake([live(IPH, '01.jpg', P.a)]);
+    const s = session(fake);
+    expect(await pushScreenshots(s, metadataDir({ 'en-US/name.txt': 'x' }), commit)).toBe('no-changes');
+    expect(s.cap.out).toContain(`note: live group en-US/${IPH} has no local folder; left unchanged`);
+    expect(fake.writes()).toEqual([]);
   });
 });

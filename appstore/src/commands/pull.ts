@@ -2,7 +2,7 @@ import type { AppInfo, Version } from '../api';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { AscCliError } from '../errors';
-import { LOCALE_RE, type MetadataSnapshot, SCREENSHOTS_DIR, type ReviewTextFields, writeMetadata, writeScreenshotSet } from '../metadata';
+import { LOCALE_RE, type MetadataSnapshot, PULL_MANIFEST, type PulledImage, SCREENSHOTS_DIR, type ReviewTextFields, writeMetadata, writeScreenshotSet } from '../metadata';
 import { EDITABLE_STATES, LIVE_STATE, openApp, pickVersions, type Session, targetVersion } from '../session';
 
 const isLiveInfo = (i: AppInfo) => i.state === LIVE_STATE;
@@ -65,10 +65,10 @@ export async function pull(s: Session, root: string, opts: { version?: string; s
     };
   }
 
-  const shots: { locale: string; group: string; images: { name: string; data: Buffer }[] }[] = [];
+  const shots: { locale: string; group: string; images: PulledImage[] }[] = [];
   if (opts.screenshots) {
     for (const loc of versionLocs) {
-      const groups = new Map<string, { name: string; data: Buffer }[]>();
+      const groups = new Map<string, PulledImage[]>();
       for (const p of await s.api.listScreenshotPlacements(loc.id)) {
         const img = p.image;
         if (!img.templateUrl || !img.width || !img.height) {
@@ -76,7 +76,13 @@ export async function pull(s: Session, root: string, opts: { version?: string; s
         }
         const list = groups.get(p.group) ?? [];
         const stem = img.fileName.replace(/\.[^.]+$/, '') || img.id;
-        list.push({ name: `${String(list.length + 1).padStart(2, '0')}-${stem}.png`, data: await s.api.download(renditionUrl(img.templateUrl, img.width, img.height)) });
+        list.push({
+          name: `${String(list.length + 1).padStart(2, '0')}-${stem}.png`,
+          data: await s.api.download(renditionUrl(img.templateUrl, img.width, img.height)),
+          imageId: img.id,
+          fileName: img.fileName,
+          fileSize: img.fileSize,
+        });
         groups.set(p.group, list);
       }
       for (const [group, images] of groups) shots.push({ locale: loc.locale, group, images });
@@ -127,16 +133,17 @@ export async function pull(s: Session, root: string, opts: { version?: string; s
     const pulledGroups = new Set(shots.map((x) => `${x.locale}/${x.group}`));
     const base = join(root, SCREENSHOTS_DIR);
     for (const locale of existsSync(base) ? readdirSync(base) : []) {
-      if (!statSync(join(base, locale)).isDirectory()) continue;
+      if (locale.startsWith('.') || !statSync(join(base, locale)).isDirectory()) continue;
       for (const group of readdirSync(join(base, locale))) {
+        if (group.startsWith('.')) continue;
         if (!pulledGroups.has(`${locale}/${group}`) && statSync(join(base, locale, group)).isDirectory()) {
           s.io.err(`note: local screenshots/${locale}/${group}/ is not live on version ${version.versionString}; left in place (push-screenshots would upload it)`);
         }
       }
     }
     s.io.err(
-      'note: screenshots are re-encoded renditions, not the uploaded files; push-screenshots treats them as new images. ' +
-        'Replace them with the originals before pushing.',
+      `note: screenshots are re-encoded renditions, not the uploaded files. Each group's ${PULL_MANIFEST} maps them to the live ` +
+        'images, so push-screenshots keeps a live image while its file is unchanged; an edited or new file is uploaded.',
     );
   }
   s.io.out(
