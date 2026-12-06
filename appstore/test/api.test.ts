@@ -391,12 +391,13 @@ describe('listScreenshotPlacements', () => {
 });
 
 describe('listPreviewPlacements', () => {
-  it('filters APP_PREVIEW and maps id and group, without the image', async () => {
+  it('filters APP_PREVIEW (and drops anything typed otherwise), maps id and group, without the image', async () => {
     const { api, sent } = harness([
       doc({
         data: [
           { type: 'appAssetLibraryPlacements', id: 'pv-1', attributes: { placementGroup: 'IPHONE_67' } },
           { type: 'appAssetLibraryPlacements', id: 'pv-2', attributes: {} },
+          { type: 'appAssetLibraryPlacements', id: 'ps-1', attributes: { placementType: 'APP_SCREENSHOT', placementGroup: 'IPHONE_67' } },
         ],
       }),
     ]);

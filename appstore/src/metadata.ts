@@ -281,6 +281,7 @@ export function readPullManifest(path: string): PulledEntry[] {
  * A pulled.json in a group folder maps files pull wrote, by their bytes, to the live images they came from.
  */
 export function readLocalScreenshots(root: string): LocalScreenshotSet[] {
+  if (!isDir(root)) throw new AscCliError(`metadata dir ${root} does not exist or is not a folder`);
   const base = join(root, SCREENSHOTS_DIR);
   if (lstatSync(base, { throwIfNoEntry: false }) === undefined) return [];
   if (!isDir(base)) throw new AscCliError(`${base}: not a folder; screenshots/ must be a folder (or absent, to leave screenshots alone)`);

@@ -204,6 +204,21 @@ describe('#9 app previews are noted as not managed', () => {
     expect(s2.cap.text()).toContain(NOTE);
   });
 
+  it('pull --screenshots: a failed preview read is a note, and the pull still completes', async () => {
+    const fake = withPreviews().failOn('listPreviewPlacements', new AscCliError('boom'));
+    const s = session(fake);
+    const root = join(tempDir(), 'store');
+    await pull(s, root, { screenshots: true });
+    expect(s.cap.text()).toContain('note: could not check en-US for app previews (boom); any there are not managed by appstore');
+    expect(existsSync(join(root, 'screenshots', 'en-US', IPH, 'pulled.json'))).toBe(true);
+  });
+
+  it('pull without --screenshots does not read previews', async () => {
+    const fake = withPreviews();
+    await pull(session(fake), join(tempDir(), 'store'), {});
+    expect(fake.callsTo('listPreviewPlacements')).toEqual([]);
+  });
+
   it('a failed preview read is a note that says so, not "no previews"', async () => {
     const fake = withPreviews().failOn('listPreviewPlacements', new AscCliError('boom'));
     const s = session(fake);
@@ -223,7 +238,7 @@ describe('#7 a pulled rendition that cannot be kept gets the right reason', () =
     const err = await pushShots(fake, root, validate).catch((e: Error) => e);
     expect(err).toBeInstanceOf(AscCliError);
     expect((err as Error).message).toContain(
-      `${join(dir(IPAD), '01-home-ipad.png')}: is the rendition pull wrote for image ${p.image.id}, which is FAILED in en-US/${IPAD} ` +
+      `${join(dir(IPAD), '01-home-ipad.png')}: is the rendition pull wrote for image ${p.image.id}, which failed in en-US/${IPAD} ` +
         '(placement FAILED); a rendition cannot be uploaded in its place: replace this file with the original image',
     );
     expect((err as Error).message).not.toContain('no longer in');
@@ -235,7 +250,7 @@ describe('#7 a pulled rendition that cannot be kept gets the right reason', () =
     const { fake, root } = await pulledShots();
     const p = fake.placements.get('vl-edit-en')!.find((x) => x.image.fileName === 'home-ipad.png')!;
     p.image.state = 'REJECTED';
-    await expect(pushShots(fake, root, validate)).rejects.toThrow(`which is FAILED in en-US/${IPAD} (image REJECTED)`);
+    await expect(pushShots(fake, root, validate)).rejects.toThrow(`which failed in en-US/${IPAD} (image REJECTED)`);
   });
 
   it('a copy of a pulled file: names the file that already uses the live image', async () => {
@@ -275,6 +290,12 @@ describe('#7 --commit with no screenshot folders', () => {
 });
 
 describe('#7 screenshots/ that is not a folder', () => {
+  it('a metadata root that is a file is an error, not "not managed"', () => {
+    const root = join(tempDir(), 'store');
+    writeFileSync(root, 'oops');
+    expect(() => readLocalScreenshots(root)).toThrow(`metadata dir ${root} does not exist or is not a folder`);
+  });
+
   it('readLocalScreenshots reports it instead of reading it as "not managed"', () => {
     const root = metadataDir({ 'en-US/name.txt': 'N' });
     writeFileSync(join(root, 'screenshots'), 'oops');

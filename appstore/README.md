@@ -178,8 +178,8 @@ ones.
   stops with an error naming the file and the reason:
   - the live image has left the group since the pull (replaced in the App Store Connect web UI,
     say): replace the file with the original, or pull again;
-  - the live placement or image FAILED: replace the file with the original (a pull would write the
-    same rendition again);
+  - the live placement FAILED, or its image did (FAILED, REJECTED or ARCHIVED): replace the file
+    with the original (a pull would write the same rendition again);
   - another file is a copy of it and already keeps that live image: delete the copy, or replace it
     with the original.
 
@@ -189,7 +189,10 @@ ones.
   left behind, a pull was interrupted: `push-screenshots` stops until you delete it.
 - `screenshots` must be a folder. A file of that name is an error, not "not managed".
 - App preview videos are not managed. `pull --screenshots` and `push-screenshots` name each locale
-  that has live previews in a note and leave them alone.
+  that has live previews in a note and leave them alone. When the preview check itself fails, the
+  note says so ("could not check <locale> for app previews") and the command goes on. The preview
+  read has not been checked against a real app with previews yet, so treat a missing note as
+  best-effort.
 - With `--commit`, a group is changed in this order:
   1. Upload every new image and wait for App Store Connect to process it (a FAILED image stops the
      run before any placement changes).

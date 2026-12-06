@@ -59,7 +59,7 @@ function renditionProblem(img: LocalImage, p: SetPlan): string {
   const failed = own.find((x) => !healthy(x));
   if (failed) {
     const why = failed.state === 'FAILED' ? 'placement FAILED' : `image ${failed.image.state}`;
-    return `${head}, which is FAILED in ${where} (${why}); a rendition cannot be uploaded in its place: replace this file with the original image`;
+    return `${head}, which failed in ${where} (${why}); a rendition cannot be uploaded in its place: replace this file with the original image`;
   }
   return `${head}, which is no longer in ${where}; replace it with the original, or re-run pull --screenshots`;
 }

@@ -566,7 +566,9 @@ export function createAscApi(http: AscHttp, appId: string): AscApi {
         'filter[placementType]': 'APP_PREVIEW',
         limit: 200,
       });
-      return data.map((p) => ({ id: p.id, group: optStr(attrs(p).placementGroup) }));
+      return data
+        .filter((p) => (optStr(attrs(p).placementType) ?? 'APP_PREVIEW') === 'APP_PREVIEW')
+        .map((p) => ({ id: p.id, group: optStr(attrs(p).placementGroup) }));
     },
 
     async getImage(imageId) {
