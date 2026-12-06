@@ -24,18 +24,20 @@ export const OPEN_SUBMISSION_STATES = new Set(['READY_FOR_REVIEW', 'WAITING_FOR_
 
 export async function status(s: Session, opts: { limit: number }): Promise<void> {
   await openApp(s);
-  const versions = (await s.api.listVersions()).slice(0, opts.limit);
+  const versions = await s.api.listVersions();
   const submissions = await s.api.listReviewSubmissions();
   const { editable, live } = pickVersions(versions);
 
   s.io.out(`editable version: ${editable ? editable.versionString : 'none'}; live version: ${live ? live.versionString : 'none'}`);
   if (versions.length === 0) s.io.out('  (App Store Connect returned no iOS versions)');
   const byId = new Map(versions.map((v) => [v.id, v.versionString]));
-  for (const v of versions) {
+  for (const v of versions.slice(0, opts.limit)) {
     for (const line of describeVersion(v)) s.io.out(line);
     const subs = submissions.filter((x) => x.versionId === v.id);
     for (const sub of subs) s.io.out(`  review submission ${sub.id} [${sub.state}] submitted ${day(sub.submittedDate)}`);
   }
+  const hidden = versions.length - opts.limit;
+  if (hidden > 0) s.io.out(`  (${hidden} older version${hidden === 1 ? '' : 's'} not shown)`);
   const open = submissions.filter((x) => OPEN_SUBMISSION_STATES.has(x.state));
   const describe = (x: ReviewSubmission) =>
     `${x.id} [${x.state}] ${x.versionId ? `version ${byId.get(x.versionId) ?? x.versionId}` : 'no version'} submitted ${day(x.submittedDate)}`;

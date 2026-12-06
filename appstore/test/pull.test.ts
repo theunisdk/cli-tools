@@ -93,9 +93,11 @@ describe('pull', () => {
     expect(s.cap.err.some((l) => l.startsWith('note: no editable version'))).toBe(false);
   });
 
-  it('--version that is not among the newest versions fails and writes nothing', async () => {
+  it('--version that names no version fails and writes nothing', async () => {
     const root = freshDir();
-    await expect(pull(session(fakeWith()), root, { version: '9.9.9' })).rejects.toThrow('no version 9.9.9 among the 2 newest (2.0.0, 1.0.0)');
+    await expect(pull(session(fakeWith()), root, { version: '9.9.9' })).rejects.toThrow(
+      "no version 9.9.9 among the app's 2 iOS versions (2.0.0, 1.0.0)",
+    );
     expect(existsSync(root)).toBe(false);
   });
 

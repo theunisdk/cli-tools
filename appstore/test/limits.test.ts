@@ -146,6 +146,18 @@ describe('checkScreenshotSet', () => {
     ]);
   });
 
+  it('compares extensions without the dot, whichever form the spec uses', () => {
+    const group: ScreenshotGroup = {
+      id: 'WATCH',
+      maxCount: 2,
+      specs: [{ specId: 'a', shortName: 'a', minWidth: 10, maxWidth: 20, minHeight: 30, maxHeight: 30, alphaAllowed: false, fileExtensions: ['png'] }],
+    };
+    expect(checkScreenshotSet('w', group, [img('01.png', png({ width: 15, height: 30 }))])).toEqual([]);
+    expect(checkScreenshotSet('w', group, [img('01.jpg', jpeg({ width: 15, height: 30 }))])).toEqual([
+      'screenshots/en-US/G/01.jpg: .jpg is not allowed for WATCH (allowed: png)',
+    ]);
+  });
+
   it('too many images vs maxCount', () => {
     const four = ['1', '2', '3', '4'].map((n) => img(`${n}.jpg`, jpeg({ width: 2048, height: 2732, tag: n })));
     expect(checkScreenshotSet('en-US/IPAD', IPAD_GROUP, four)).toEqual(['en-US/IPAD: 4 screenshots (max 3 for IPAD_13_PROFILE)']);

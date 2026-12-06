@@ -67,7 +67,9 @@ describe('release: release a PENDING_DEVELOPER_RELEASE version', () => {
 
   it('--version naming no version -> error', async () => {
     const fake = pending();
-    await expect(release(session(fake), 'release', { ...commit, version: '9.9.9' })).rejects.toThrow('no version 9.9.9 among the 2 newest');
+    await expect(release(session(fake), 'release', { ...commit, version: '9.9.9' })).rejects.toThrow(
+      "no version 9.9.9 among the app's 2 iOS versions (2.0.0, 1.0.0)",
+    );
   });
 
   it('an ok release request that changed nothing fails the verify', async () => {

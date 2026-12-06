@@ -55,15 +55,22 @@ export function pickVersions(versions: Version[]): VersionPick {
   return { editable: editable[0], live: versions.find((v) => v.state === LIVE_STATE) };
 }
 
+const NAMED_VERSIONS_SHOWN = 10;
+
+/** The error for a --version that names none of the app's versions; lists the newest few that exist. */
+export function noSuchVersion(wanted: string, versions: Version[]): AscCliError {
+  if (versions.length === 0) return new AscCliError(`no version ${wanted}: App Store Connect returned no iOS versions`);
+  const shown = versions.slice(0, NAMED_VERSIONS_SHOWN).map((v) => v.versionString);
+  const more = versions.length - shown.length;
+  const list = shown.join(', ') + (more > 0 ? `, and ${more} older` : '');
+  return new AscCliError(`no version ${wanted} among the app's ${versions.length} iOS versions (${list})`);
+}
+
 /** The version named by --version, else the editable one, else (when allowed) the live one. */
 export function targetVersion(versions: Version[], wanted: string | undefined, opts: { allowLive: boolean }): Version {
   if (wanted !== undefined) {
     const v = versions.find((x) => x.versionString === wanted);
-    if (!v) {
-      throw new AscCliError(
-        `no version ${wanted} among the ${versions.length} newest (${versions.map((x) => x.versionString).join(', ') || 'none'})`,
-      );
-    }
+    if (!v) throw noSuchVersion(wanted, versions);
     return v;
   }
   const { editable, live } = pickVersions(versions);

@@ -206,7 +206,8 @@ applied (a screenshot group with some placements removed, say): re-run to see wh
 appstore status [--limit 5]
 ```
 
-The newest versions, each with its state, release type, attached build (processing state,
+The editable and live versions (picked from every version, whatever `--limit` is), then the
+newest versions, each with its state, release type, attached build (processing state,
 expiry), phased release, and review submissions. Then the open review submissions.
 
 ### `pull`
