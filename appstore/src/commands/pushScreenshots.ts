@@ -135,13 +135,16 @@ export async function pushScreenshots(s: Session, root: string, opts: Screenshot
     }
     return g;
   };
+  // A pulled rendition is never uploaded (plan() refuses it), so only the other files must meet the specs.
+  const originals = (set: LocalScreenshotSet) => set.images.filter((img) => img.pulledFrom.length === 0);
   assertNoProblems(
-    sets.flatMap((set) => checkScreenshotSet(`${set.locale}/${set.group}`, groupOf(set.group), set.images)),
+    sets.flatMap((set) => checkScreenshotSet(`${set.locale}/${set.group}`, groupOf(set.group), set.images, originals(set))),
     'screenshots',
   );
 
-  const version = targetVersion(await s.api.listVersions(), opts.version, { allowLive: !opts.commit });
-  if (opts.commit) requireEditable(version, 'push-screenshots');
+  const writes = opts.commit && sets.length > 0;
+  const version = targetVersion(await s.api.listVersions(), opts.version, { allowLive: !writes });
+  if (writes) requireEditable(version, 'push-screenshots');
   else if (!EDITABLE_STATES.has(version.state)) {
     s.io.out(`note: version ${version.versionString} is ${version.state}, not editable: diff only, --commit would refuse it`);
   }
@@ -158,13 +161,22 @@ export async function pushScreenshots(s: Session, root: string, opts: Screenshot
       placementsByLocale.set(loc.locale, await s.api.listScreenshotPlacements(loc.id));
     }
     const plans: SetPlan[] = [];
+    const problems: string[] = [];
     let unchanged = 0;
     for (const set of sets) {
       const live = placementsByLocale.get(set.locale)!.filter((p) => p.group === set.group);
       const p = planSet(set, locs.get(set.locale)!.id, live);
+      const uploads = p ? set.images.filter((_, i) => !p.keep[i]) : [];
+      for (const img of uploads.filter((x) => x.pulledFrom.length)) {
+        problems.push(
+          `${img.path}: is the rendition pull wrote for image ${img.pulledFrom.join(', ')}, which is no longer in ${set.locale}/${set.group}; ` +
+            'replace it with the original, or re-run pull --screenshots',
+        );
+      }
       if (p) plans.push(p);
       else unchanged += set.images.length;
     }
+    if (problems.length) throw new AscCliError(`screenshots:\n  - ${problems.join('\n  - ')}`);
     const managed = new Set(sets.map((x) => `${x.locale}/${x.group}`));
     const unmanaged = new Set<string>();
     for (const [locale, placements] of placementsByLocale) {

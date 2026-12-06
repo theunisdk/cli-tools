@@ -206,6 +206,8 @@ export const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg']);
 export const GROUP_RE = /^[A-Z0-9_]+$/;
 /** Written by pull into each group folder: which live image each pulled file came from. */
 export const PULL_MANIFEST = 'pulled.json';
+const stagingName = (group: string) => `.${group}.pulling`;
+const STAGING_RE = /^\.[A-Z0-9_]+\.pulling$/;
 
 export interface LocalImage {
   path: string;
@@ -224,12 +226,10 @@ export interface LocalScreenshotSet {
 }
 
 export interface PulledEntry {
-  /** The file pull wrote. */
   file: string;
-  /** sha256 of the bytes pull wrote: the file is the live image only while it still has these bytes. */
+  /** Of the bytes pull wrote: the file is the live image only while it still has these bytes. */
   sha256: string;
   imageId: string;
-  /** The live image's fileName and fileSize, for reference. */
   fileName: string;
   fileSize: number;
 }
@@ -240,7 +240,7 @@ export function sha256(data: Buffer): string {
 
 const byteOrder = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** Parses a pulled.json; anything that is not exactly what pull writes is an error, never "no manifest". */
+/** Parses a pulled.json; a malformed one is an error. */
 export function readPullManifest(path: string): PulledEntry[] {
   let doc: unknown;
   try {
@@ -283,6 +283,9 @@ export function readLocalScreenshots(root: string): LocalScreenshotSet[] {
       continue;
     }
     for (const group of readdirSync(localeDir).sort(byteOrder)) {
+      if (STAGING_RE.test(group)) {
+        throw new AscCliError(`${join(localeDir, group)}: left by an interrupted pull; delete it and re-run pull --screenshots`);
+      }
       if (group.startsWith('.')) continue;
       const dir = join(localeDir, group);
       if (!isDir(dir) || !GROUP_RE.test(group)) {
@@ -338,7 +341,7 @@ export interface PulledImage {
  */
 export function writeScreenshotSet(root: string, locale: string, group: string, images: PulledImage[]): string[] {
   const dir = join(root, SCREENSHOTS_DIR, locale, group);
-  const staging = join(root, SCREENSHOTS_DIR, locale, `.${group}.pulling`);
+  const staging = join(root, SCREENSHOTS_DIR, locale, stagingName(group));
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true });
   const manifest: PulledEntry[] = images.map(({ name, data, imageId, fileName, fileSize }) => {

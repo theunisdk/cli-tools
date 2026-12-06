@@ -133,8 +133,9 @@ export async function pull(s: Session, root: string, opts: { version?: string; s
     const pulledGroups = new Set(shots.map((x) => `${x.locale}/${x.group}`));
     const base = join(root, SCREENSHOTS_DIR);
     for (const locale of existsSync(base) ? readdirSync(base) : []) {
-      if (!statSync(join(base, locale)).isDirectory()) continue;
+      if (locale.startsWith('.') || !statSync(join(base, locale)).isDirectory()) continue;
       for (const group of readdirSync(join(base, locale))) {
+        if (group.startsWith('.')) continue;
         if (!pulledGroups.has(`${locale}/${group}`) && statSync(join(base, locale, group)).isDirectory()) {
           s.io.err(`note: local screenshots/${locale}/${group}/ is not live on version ${version.versionString}; left in place (push-screenshots would upload it)`);
         }

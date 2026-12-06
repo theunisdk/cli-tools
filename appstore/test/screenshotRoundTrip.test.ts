@@ -1,9 +1,10 @@
-import { readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { pull } from '../src/commands/pull';
 import { pushScreenshots, type ScreenshotOptions } from '../src/commands/pushScreenshots';
-import { FakeAsc, IPAD_GROUP, IPHONE_GROUP } from './helpers/fakeAsc';
+import type { RefData } from '../src/api';
+import { FAKE_REF_DATA, FakeAsc, IPAD_GROUP, IPHONE_GROUP } from './helpers/fakeAsc';
 import { session, standardSeed, tempDir } from './helpers/fixtures';
 import { jpeg, png } from './helpers/images';
 
@@ -27,8 +28,8 @@ const liveSet = (locId: string) => ({
   ],
 });
 
-async function pulled(over: { version?: string } = {}) {
-  const fake = new FakeAsc(standardSeed({ placements: { ...liveSet('vl-edit-en'), ...liveSet('vl-live-en') } }));
+async function pulled(over: { version?: string; refData?: RefData } = {}) {
+  const fake = new FakeAsc(standardSeed({ placements: { ...liveSet('vl-edit-en'), ...liveSet('vl-live-en') }, refData: over.refData }));
   const root = join(tempDir(), 'store');
   await pull(session(fake), root, { screenshots: true, version: over.version });
   fake.calls.length = 0;
@@ -115,12 +116,43 @@ describe('pull --screenshots, then push-screenshots', () => {
     ]);
   });
 
-  it('a manifest pointing at an image that is no longer placed: the file is uploaded', async () => {
-    const { fake, root } = await pulled();
+  it('a rendition whose live image is gone is never uploaded: an error that names it', async () => {
+    const { fake, root, dir } = await pulled();
     const placements = fake.placements.get('vl-edit-en')!;
-    placements.splice(placements.findIndex((p) => p.image.fileName === 'home-ipad.png'), 1);
-    const v = await push(fake, root, validate);
-    expect(v.changes).toEqual([`  en-US/${IPAD}: upload 1 (01-home-ipad.png); order 2: 01-home-ipad.png, 02-play-ipad.png (live now 1)`]);
+    const gone = placements.splice(placements.findIndex((p) => p.image.fileName === 'home-ipad.png'), 1)[0]!;
+    await expect(push(fake, root, validate)).rejects.toThrow(
+      `${join(dir(IPAD), '01-home-ipad.png')}: is the rendition pull wrote for image ${gone.image.id}, which is no longer in en-US/${IPAD}; ` +
+        'replace it with the original, or re-run pull --screenshots',
+    );
+    writeFileSync(join(dir(IPAD), '01-home-ipad.png'), png({ width: 2048, height: 2732, shade: 3 }));
+    expect((await push(fake, root, validate)).changes).toEqual([
+      `  en-US/${IPAD}: upload 1 (01-home-ipad.png); order 2: 01-home-ipad.png, 02-play-ipad.png (live now 1)`,
+    ]);
+    expect(fake.writes()).toEqual([]);
+  });
+
+  it('kept renditions skip the upload spec checks; an edited file still gets them', async () => {
+    const jpgOnly = (g: typeof IPHONE_GROUP) => ({ ...g, specs: g.specs.map((x) => ({ ...x, fileExtensions: ['.jpg'] })) });
+    const refData: RefData = { screenshotGroups: new Map([...FAKE_REF_DATA.screenshotGroups].map(([k, g]) => [k, jpgOnly(g)])) };
+    const { fake, root, dir } = await pulled({ refData });
+    expect((await push(fake, root, validate)).outcome).toBe('no-changes');
+    writeFileSync(join(dir(IPH), '02-play-1290x2796.png'), png({ width: 1290, height: 2796, shade: 7 }));
+    await expect(push(fake, root, validate)).rejects.toThrow('02-play-1290x2796.png: .png is not allowed');
+  });
+
+  it('a pull interrupted mid-swap is an error, not an unmanaged group', async () => {
+    const { fake, root, dir } = await pulled();
+    renameSync(dir(IPAD), join(root, 'screenshots', 'en-US', `.${IPAD}.pulling`));
+    await expect(push(fake, root, validate)).rejects.toThrow(`.${IPAD}.pulling: left by an interrupted pull`);
+  });
+
+  it('a re-pull over a leftover staging folder replaces it', async () => {
+    const { root } = await pulled();
+    mkdirSync(join(root, 'screenshots', 'en-US', `.${IPAD}.pulling`));
+    const fake = new FakeAsc(standardSeed({ placements: liveSet('vl-edit-en') }));
+    await pull(session(fake), root, { screenshots: true });
+    expect(readdirSync(join(root, 'screenshots', 'en-US')).sort()).toEqual([IPAD, IPH]);
+    expect((await push(fake, root, validate)).outcome).toBe('no-changes');
   });
 });
 
@@ -135,6 +167,14 @@ describe('push-screenshots: what is not managed', () => {
       expect(v.out).toContain(`note: live group en-US/${IPH} has no local folder; left unchanged`);
       expect(v.out).toContain(`note: live group en-US/${IPAD} has no local folder; left unchanged`);
     }
+    expect(fake.writes()).toEqual([]);
+  });
+
+  it('no screenshots/ dir with --commit and no editable version: No changes', async () => {
+    const { fake, root } = await pulled({ version: '1.0.0' });
+    rmSync(join(root, 'screenshots'), { recursive: true });
+    fake.versions = fake.versions.filter((v) => v.versionString === '1.0.0');
+    expect((await push(fake, root, commit)).outcome).toBe('no-changes');
     expect(fake.writes()).toEqual([]);
   });
 

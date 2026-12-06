@@ -169,6 +169,12 @@ ones.
   and the file is uploaded as a new image. Entries for deleted files are ignored. Leave it in the
   repo: deleting it turns every pulled rendition into a new image. A `pulled.json` that does not
   parse, or whose entries lack a field, is an error.
+- A pulled rendition is never uploaded. If its live image has left the group since the pull
+  (replaced in the App Store Connect web UI, say), `push-screenshots` stops with an error naming
+  the file: replace it with the original, or pull again. For the same reason the upload checks
+  (size, alpha, extension) skip pulled renditions and apply to every other file.
+- `pull` writes each group into a hidden `.<GROUP>.pulling` folder and then swaps it in. If one is
+  left behind, a pull was interrupted: `push-screenshots` stops until you delete it or pull again.
 - With `--commit`, a group is changed in this order:
   1. Upload every new image and wait for App Store Connect to process it (a FAILED image stops the
      run before any placement changes).
@@ -254,8 +260,9 @@ appstore push-screenshots [--version 2.5.2] [--commit]
 ```
 
 See [Screenshots](#screenshots). Every set is checked against the asset library specs before
-anything is written. `--commit` needs an editable version. Without `--commit`, it diffs any
-version read-only: the one `--version` names, else the editable one, else the live one.
+anything is written. `--commit` needs an editable version, unless there are no screenshot folders
+and so nothing to write. Without `--commit`, it diffs any version read-only: the one `--version`
+names, else the editable one, else the live one.
 
 ### `version`
 
