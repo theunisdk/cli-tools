@@ -1,7 +1,7 @@
 import type { Version } from '../api';
 import { AscCliError } from '../errors';
 import { type Change, type MutationOptions, type Outcome, runPlan } from '../plan';
-import { openApp, type Session } from '../session';
+import { noSuchVersion, openApp, type Session } from '../session';
 
 export type ReleaseAction = 'release' | 'pause' | 'resume' | 'complete';
 export const RELEASE_ACTIONS: ReleaseAction[] = ['release', 'pause', 'resume', 'complete'];
@@ -16,7 +16,7 @@ const PHASED_FROM: Record<keyof typeof PHASED_TARGET, string[]> = {
 function pick(versions: Version[], wanted: string | undefined, match: (v: Version) => boolean, what: string): Version {
   if (wanted !== undefined) {
     const v = versions.find((x) => x.versionString === wanted);
-    if (!v) throw new AscCliError(`no version ${wanted} among the ${versions.length} newest`);
+    if (!v) throw noSuchVersion(wanted, versions);
     return v;
   }
   const found = versions.filter(match);

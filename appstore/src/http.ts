@@ -70,6 +70,11 @@ async function readErrors(res: Response): Promise<AscErrorItem[]> {
   return text.trim() ? [{ detail: text.trim().slice(0, 300) }] : [];
 }
 
+/** Frees a body whose content is not needed; the status already decided the outcome. */
+async function discardBody(res: Response): Promise<void> {
+  await res.body?.cancel().catch(() => {});
+}
+
 /**
  * The App Store Connect HTTP layer: JWT auth (refreshed before expiry), JSON:API bodies, 429 backoff,
  * pagination, and a read-only guard that refuses every write when the command was not given --commit.
@@ -117,13 +122,28 @@ export class AscHttp {
     return url.toString();
   }
 
+  private get timeout(): string {
+    return `${Number((this.timeoutMs / 1000).toFixed(2))}s`;
+  }
+
   private async send(url: string, isWrite: boolean, what: string, init: RequestInit): Promise<Response> {
     try {
       return await this.deps.fetch(url, { ...init, signal: AbortSignal.timeout(this.timeoutMs) });
     } catch (err) {
       if ((err as Error).name !== 'TimeoutError') throw err;
       const outcome = isWrite ? '; it may or may not have been applied, so re-run to see what is left' : '';
-      throw new AscCliError(`${what}: no response after ${Math.round(this.timeoutMs / 1000)}s${outcome}`);
+      throw new AscCliError(`${what}: no response after ${this.timeout}${outcome}`);
+    }
+  }
+
+  /** Reads a body under the same timeout signal as its request, which aborts a stalled body too. */
+  private async readBody<T>(res: Response, isWrite: boolean, what: string, read: (res: Response) => Promise<T>): Promise<T> {
+    try {
+      return await read(res);
+    } catch (err) {
+      if ((err as Error).name !== 'TimeoutError') throw err;
+      const outcome = isWrite && res.ok ? '; the write went through, but its result was not read' : '';
+      throw new AscCliError(`${what}: HTTP ${res.status}, but the response body was not complete ${this.timeout} after the request was sent${outcome}`);
     }
   }
 
@@ -135,8 +155,10 @@ export class AscHttp {
     }
     const shown = url.replace(this.baseUrl, '');
     this.guard(method, shown);
+    const what = `${method} ${shown}`;
+    const isWrite = method !== 'GET';
     for (let attempt = 0; ; attempt++) {
-      const res = await this.send(url, method !== 'GET', `${method} ${shown}`, {
+      const res = await this.send(url, isWrite, what, {
         method,
         headers: {
           Authorization: `Bearer ${this.bearer()}`,
@@ -146,15 +168,15 @@ export class AscHttp {
       });
       const retryable = res.status === 429 || (method === 'GET' && RETRYABLE_GET_STATUS.has(res.status));
       if (retryable && attempt < this.maxRetries) {
-        await res.text();
+        await discardBody(res);
         await this.deps.sleep(retryDelayMs(res, attempt));
         continue;
       }
       if (!res.ok) {
-        throw new AscApiError(method, shown, res.status, await readErrors(res));
+        throw new AscApiError(method, shown, res.status, await this.readBody(res, isWrite, what, readErrors));
       }
       if (res.status === 204) return undefined;
-      const text = await res.text();
+      const text = await this.readBody(res, isWrite, what, (r) => r.text());
       if (!text.trim()) return undefined;
       try {
         return JSON.parse(text) as Document;
@@ -205,29 +227,31 @@ export class AscHttp {
     if (chunk.length !== op.length) {
       throw new AscCliError(`upload operation wants bytes ${op.offset}..${op.offset + op.length} of a ${data.length}-byte file`);
     }
+    const what = `upload part at offset ${op.offset}`;
     for (let attempt = 0; ; attempt++) {
-      const res = await this.send(op.url, true, `upload part at offset ${op.offset}`, {
+      const res = await this.send(op.url, true, what, {
         method: op.method,
         headers: Object.fromEntries(op.requestHeaders.map((h) => [h.name, h.value])),
         body: new Uint8Array(chunk),
       });
       if (res.status === 429 && attempt < this.maxRetries) {
-        await res.text();
+        await discardBody(res);
         await this.deps.sleep(retryDelayMs(res, attempt));
         continue;
       }
       if (!res.ok) {
         throw new AscCliError(`upload part at offset ${op.offset} failed: HTTP ${res.status}`);
       }
-      await res.text();
+      await discardBody(res);
       return;
     }
   }
 
   /** Plain GET of a public URL (image renditions). */
   async download(url: string): Promise<Buffer> {
-    const res = await this.send(url, false, `download of ${url}`, { method: 'GET' });
+    const what = `download of ${url}`;
+    const res = await this.send(url, false, what, { method: 'GET' });
     if (!res.ok) throw new AscCliError(`download failed: HTTP ${res.status} for ${url}`);
-    return Buffer.from(await res.arrayBuffer());
+    return Buffer.from(await this.readBody(res, false, what, (r) => r.arrayBuffer()));
   }
 }

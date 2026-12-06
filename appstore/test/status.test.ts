@@ -39,6 +39,28 @@ describe('status', () => {
     expect(s.cap.out.filter((l: string) => l.startsWith('version ')).length).toBe(1);
   });
 
+  it('--limit trims the list, not the summary or the version names of open submissions', async () => {
+    const fake = fakeWith({
+      submissions: [{ id: 'sub-1', state: 'WAITING_FOR_REVIEW', submittedDate: '2026-12-02T10:00:00Z', versionId: 'ver-live' }],
+    });
+    const s = session(fake);
+    await status(s, { limit: 1 });
+    expect(s.cap.out).toEqual([
+      'editable version: 2.0.0; live version: 1.0.0',
+      'version 2.0.0 [PREPARE_FOR_SUBMISSION] releaseType=AFTER_APPROVAL created 2026-12-01',
+      '  build: none attached',
+      '  phased release: none',
+      '  (1 older version not shown)',
+      'open review submissions:',
+      '  sub-1 [WAITING_FOR_REVIEW] version 1.0.0 submitted 2026-12-02',
+    ]);
+  });
+
+  it('counts two editable versions even when --limit hides one', async () => {
+    const fake = fakeWith({ versions: [EDIT, { ...EDIT, id: 'ver-x', versionString: '1.9.0', state: 'REJECTED', createdDate: '2026-11-01T00:00:00Z' }] });
+    await expect(status(session(fake), { limit: 1 })).rejects.toThrow('more than one editable version');
+  });
+
   it('shows an expired build with its upload date, a scheduled release date and a paused phased release', async () => {
     const fake = fakeWith({
       versions: [
@@ -88,7 +110,7 @@ describe('status', () => {
     expect(s.cap.out).toEqual([]);
   });
 
-  it('lists only open submissions, naming a version outside the window by id and a versionless one as such', async () => {
+  it('lists only open submissions, naming an unknown version by id and a versionless one as such', async () => {
     const fake = fakeWith({
       submissions: [
         { id: 'sub-3', state: 'READY_FOR_REVIEW' },
