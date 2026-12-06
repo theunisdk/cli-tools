@@ -34,10 +34,10 @@ describe('status', () => {
     expect(fake.writes()).toEqual([]);
   });
 
-  it('passes --limit to listVersions', async () => {
-    const fake = fakeWith();
-    await status(session(fake), { limit: 1 });
-    expect(fake.callsTo('listVersions').map((c) => c.args)).toEqual([[1]]);
+  it('shows only the --limit newest versions', async () => {
+    const s = session(fakeWith());
+    await status(s, { limit: 1 });
+    expect(s.cap.out.filter((l: string) => l.startsWith('version ')).length).toBe(1);
   });
 
   it('shows an expired build with its upload date, a scheduled release date and a paused phased release', async () => {

@@ -32,8 +32,15 @@ export const EDITABLE_STATES = new Set([
   'INVALID_BINARY',
 ]);
 export const LIVE_STATE = 'READY_FOR_DISTRIBUTION';
-/** How many of the newest versions the CLI reads; the editable and live versions are always among them. */
-export const VERSIONS_READ = 10;
+/** A version in one of these states was released at some point, so later versions need What's New. */
+export const RELEASED_STATES = new Set([
+  LIVE_STATE,
+  'REPLACED_WITH_NEW_VERSION',
+  'PROCESSING_FOR_DISTRIBUTION',
+  'READY_FOR_SALE',
+  'DEVELOPER_REMOVED_FROM_SALE',
+  'REMOVED_FROM_SALE',
+]);
 
 export interface VersionPick {
   editable?: Version;

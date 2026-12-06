@@ -52,7 +52,7 @@ describe('parseKeySource', () => {
   });
 
   it('rejects an unknown scheme', () => {
-    expect(() => parseKeySource('file:/tmp/key.json')).toThrow('must start with doppler: or env:');
+    expect(() => parseKeySource('file:/tmp/key.json')).toThrow('must be doppler:<project>/<config>/<SECRET> or env:<VARIABLE>');
   });
 });
 
@@ -199,5 +199,21 @@ describe('loadApiKey', () => {
   it('a bad env ASC_API_KEY_JSON fails without the value', () => {
     const err = errorOf(() => loadApiKey(undefined, { [ENV_KEY]: `{${SENTINEL}` }, neverRun));
     expect(err.message).toBe(`env ${ENV_KEY}: value is not valid JSON`);
+  });
+});
+
+describe('key source errors never show the value', () => {
+  const PEM = 'SENTINEL-PEM-7f3a';
+  it.each([
+    `{"key_id":"K","issuer_id":"I","key":"-----BEGIN PRIVATE KEY-----${PEM}"}`,
+    `hunter2-${PEM}`,
+    `doppler:${PEM}`,
+    `env:${PEM}-not-a-var`,
+  ])('a source that does not parse is not echoed: %#', (source) => {
+    expect(errorOf(() => parseKeySource(source)).message).not.toContain(PEM);
+  });
+
+  it('a doppler part that looks like an option is refused before doppler runs', () => {
+    expect(() => parseKeySource('doppler:--api-host=x/c/S')).toThrow('expected doppler:<project>/<config>/<SECRET>');
   });
 });

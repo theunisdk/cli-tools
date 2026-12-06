@@ -74,14 +74,16 @@ export function checkScreenshotSet(where: string, group: ScreenshotGroup, images
       continue;
     }
     const ext = extname(img.name).toLowerCase();
-    const fits = group.specs.filter(
-      (s) =>
-        info.width >= s.minWidth &&
-        info.width <= s.maxWidth &&
-        info.height >= s.minHeight &&
-        info.height <= s.maxHeight &&
-        (s.fileExtensions.length === 0 || s.fileExtensions.includes(ext)),
+    const bare = (e: string) => e.toLowerCase().replace(/^\./, '');
+    const sized = group.specs.filter(
+      (s) => info.width >= s.minWidth && info.width <= s.maxWidth && info.height >= s.minHeight && info.height <= s.maxHeight,
     );
+    const fits = sized.filter((s) => s.fileExtensions.length === 0 || s.fileExtensions.some((e) => bare(e) === bare(ext)));
+    if (sized.length && fits.length === 0) {
+      const exts = [...new Set(sized.flatMap((s) => s.fileExtensions.map(bare)))];
+      problems.push(`${img.path}: ${ext || 'no extension'} is not allowed for ${group.id} (allowed: ${exts.join(', ')})`);
+      continue;
+    }
     if (fits.length === 0) {
       problems.push(`${img.path}: ${info.width}x${info.height} ${ext} fits no ${group.id} spec (allowed: ${[...new Set(allowed)].join(', ')})`);
       continue;

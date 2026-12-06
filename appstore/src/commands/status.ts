@@ -24,7 +24,7 @@ export const OPEN_SUBMISSION_STATES = new Set(['READY_FOR_REVIEW', 'WAITING_FOR_
 
 export async function status(s: Session, opts: { limit: number }): Promise<void> {
   const app = await openApp(s);
-  const versions = await s.api.listVersions(opts.limit);
+  const versions = (await s.api.listVersions()).slice(0, opts.limit);
   const submissions = await s.api.listReviewSubmissions();
   const { editable, live } = pickVersions(versions);
 

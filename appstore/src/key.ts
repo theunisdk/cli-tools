@@ -8,11 +8,14 @@ export type KeySource =
   | { kind: 'doppler'; project: string; config: string; secret: string }
   | { kind: 'env'; variable: string };
 
+const DOPPLER_PART_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+
+/** A key source that does not parse may be the secret itself, pasted by mistake, so errors never show it. */
 export function parseKeySource(source: string): KeySource {
   if (source.startsWith('doppler:')) {
     const parts = source.slice('doppler:'.length).split('/');
-    if (parts.length !== 3 || parts.some((p) => p.length === 0)) {
-      throw new AscCliError(`key source "${source}": expected doppler:<project>/<config>/<SECRET>`);
+    if (parts.length !== 3 || !parts.every((p) => DOPPLER_PART_RE.test(p))) {
+      throw new AscCliError('key source: expected doppler:<project>/<config>/<SECRET> (value not shown)');
     }
     const [project, config, secret] = parts as [string, string, string];
     return { kind: 'doppler', project, config, secret };
@@ -20,11 +23,13 @@ export function parseKeySource(source: string): KeySource {
   if (source.startsWith('env:')) {
     const variable = source.slice('env:'.length);
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(variable)) {
-      throw new AscCliError(`key source "${source}": expected env:<VARIABLE>`);
+      throw new AscCliError('key source: expected env:<VARIABLE> (value not shown)');
     }
     return { kind: 'env', variable };
   }
-  throw new AscCliError(`key source "${source}": must start with doppler: or env:`);
+  throw new AscCliError(
+    'key source: must be doppler:<project>/<config>/<SECRET> or env:<VARIABLE>, not the key or password itself (value not shown)',
+  );
 }
 
 export type Runner = (cmd: string, args: string[]) => { status: number | null; stdout: string; stderr: string; error?: Error };

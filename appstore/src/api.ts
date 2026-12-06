@@ -161,7 +161,8 @@ export interface Placement {
 export interface AscApi {
   getApp(): Promise<App>;
   /** Newest first, App Store (iOS) versions only. */
-  listVersions(limit: number): Promise<Version[]>;
+  /** Every iOS version of the app, newest first. */
+  listVersions(): Promise<Version[]>;
   getVersion(versionId: string): Promise<Version>;
   listAppInfos(): Promise<AppInfo[]>;
   listAppInfoLocalizations(appInfoId: string): Promise<AppInfoLocalization[]>;
@@ -417,12 +418,9 @@ export function createAscApi(http: AscHttp, appId: string): AscApi {
       };
     },
 
-    async listVersions(limit) {
-      const res = await http.request('GET', `${app}/appStoreVersions`, {
-        query: { 'filter[platform]': PLATFORM, limit, ...versionIncludes },
-      });
-      if (!res || !Array.isArray(res.data)) throw new AscCliError(`GET ${app}/appStoreVersions: expected a collection`);
-      const versions = res.data.map((v) => toVersion(v, res.included ?? []));
+    async listVersions() {
+      const res = await http.getAll(`${app}/appStoreVersions`, { 'filter[platform]': PLATFORM, limit: 200, ...versionIncludes });
+      const versions = res.data.map((v) => toVersion(v, res.included));
       return versions.sort((a, b) => (b.createdDate ?? '').localeCompare(a.createdDate ?? ''));
     },
 
@@ -714,11 +712,14 @@ export function createAscApi(http: AscHttp, appId: string): AscApi {
         throw new AscCliError(`image ${created.id} (${fileName}): App Store Connect returned no upload operations`);
       }
       let covered = 0;
-      for (const op of [...ops].sort((a, b) => a.offset - b.offset)) {
-        if (op.offset !== covered || op.length <= 0) break;
-        covered += op.length;
-      }
-      if (covered !== data.length) {
+      const contiguous = [...ops]
+        .sort((a, b) => a.offset - b.offset)
+        .every((op) => {
+          const ok = op.offset === covered && op.length > 0;
+          covered += op.length;
+          return ok;
+        });
+      if (!contiguous || covered !== data.length) {
         throw new AscCliError(
           `image ${created.id} (${fileName}): upload operations do not cover the ${data.length}-byte file exactly once`,
         );

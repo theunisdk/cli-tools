@@ -122,9 +122,14 @@ describe('submit: draft reuse', () => {
     await expect(submit(session(fake), commit)).rejects.toThrow('more than one draft review submission: sub-1, sub-2');
   });
 
-  it.each(['WAITING_FOR_REVIEW', 'IN_REVIEW', 'UNRESOLVED_ISSUES'])('an open %s submission -> error, nothing written', async (state) => {
+  it.each([
+    ['WAITING_FOR_REVIEW', 'wait for the review, or cancel it in App Store Connect'],
+    ['IN_REVIEW', 'wait for the review, or cancel it in App Store Connect'],
+    ['UNRESOLVED_ISSUES', 'App Review found issues; answer them and resubmit in App Store Connect'],
+    ['CANCELING', 'App Store Connect is still settling it; re-run in a few minutes'],
+  ])('an open %s submission -> error with advice for that state, nothing written', async (state, advice) => {
     const fake = ready({ submissions: [{ id: 'sub-w', state }] });
-    await expect(submit(session(fake), commit)).rejects.toThrow(`a review submission is already open: sub-w [${state}]`);
+    await expect(submit(session(fake), commit)).rejects.toThrow(`a review submission is already open:\n  sub-w [${state}]: ${advice}`);
     expect(fake.writes()).toEqual([]);
   });
 

@@ -142,7 +142,7 @@ describe('checkScreenshotSet', () => {
     };
     expect(checkScreenshotSet('w', group, [img('01.png', png({ width: 15, height: 30, colorType: 6, transparentPixel: true }))])).toEqual([]);
     expect(checkScreenshotSet('w', group, [img('01.jpg', jpeg({ width: 15, height: 30 }))])).toEqual([
-      'screenshots/en-US/G/01.jpg: 15x30 .jpg fits no WATCH spec (allowed: 10-20x30)',
+      'screenshots/en-US/G/01.jpg: .jpg is not allowed for WATCH (allowed: png)',
     ]);
   });
 

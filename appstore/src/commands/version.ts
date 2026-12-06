@@ -1,7 +1,7 @@
 import type { Build } from '../api';
 import { AscCliError } from '../errors';
 import { type Change, type MutationOptions, type Outcome, runPlan } from '../plan';
-import { EDITABLE_STATES, openApp, pickVersions, type Session, VERSIONS_READ } from '../session';
+import { EDITABLE_STATES, openApp, pickVersions, type Session } from '../session';
 
 export const VERSION_STRING_RE = /^\d+(\.\d+){0,2}$/;
 
@@ -46,7 +46,7 @@ export async function version(
     throw new AscCliError(`--build "${opts.build}": expected the build number (CFBundleVersion), e.g. 75`);
   }
   await openApp(s);
-  const versions = await s.api.listVersions(VERSIONS_READ);
+  const versions = await s.api.listVersions();
   const existing = versions.find((v) => v.versionString === versionString);
   const changes: Change[] = [];
 
@@ -84,7 +84,7 @@ export async function version(
   }
 
   return runPlan(s.io, opts, changes, async () => {
-    const after = (await s.api.listVersions(VERSIONS_READ)).find((v) => v.versionString === versionString);
+    const after = (await s.api.listVersions()).find((v) => v.versionString === versionString);
     if (!after) return [`version ${versionString} does not exist`];
     if (build && after.build?.id !== build.id) return [`version ${versionString} has build ${after.build?.version ?? 'none'}, not ${build.version}`];
     return [];

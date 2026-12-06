@@ -3,7 +3,7 @@ import { AscCliError } from '../errors';
 import { assertNoProblems, checkReleaseNotes } from '../limits';
 import { readMetadata } from '../metadata';
 import { type Change, type MutationOptions, type Outcome, runPlan } from '../plan';
-import { openApp, requireEditable, type Session, targetVersion, VERSIONS_READ } from '../session';
+import { openApp, requireEditable, type Session, targetVersion, RELEASED_STATES } from '../session';
 import { describeFieldChange } from './pushListing';
 
 /** Sets whatsNew on the editable version from <locale>/release_notes.txt. */
@@ -21,8 +21,12 @@ export async function notes(s: Session, root: string, opts: MutationOptions & { 
   }
 
   const plan = async () => {
-    const version = targetVersion(await s.api.listVersions(VERSIONS_READ), opts.version, { allowLive: false });
+    const versions = await s.api.listVersions();
+    const version = targetVersion(versions, opts.version, { allowLive: false });
     requireEditable(version, 'notes');
+    if (!versions.some((x) => x.id !== version.id && RELEASED_STATES.has(x.state))) {
+      throw new AscCliError(`version ${version.versionString} is the app's first release, which has no What's New; remove release_notes.txt`);
+    }
     const live = new Map((await s.api.listVersionLocalizations(version.id)).map((l) => [l.locale, l]));
     const missing = local.filter((n) => !live.has(n.locale)).map((n) => n.locale);
     if (missing.length) {

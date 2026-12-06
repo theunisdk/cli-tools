@@ -13,7 +13,7 @@ import { readSecret, type Runner } from '../key';
 import { assertNoProblems, charCount, checkLocale } from '../limits';
 import { type LocalMetadata, readMetadata } from '../metadata';
 import { type Change, type MutationOptions, type Outcome, runPlan } from '../plan';
-import { EDITABLE_STATES, openApp, type Session, targetVersion, VERSIONS_READ } from '../session';
+import { EDITABLE_STATES, openApp, type Session, targetVersion } from '../session';
 import { appInfoFor } from './pull';
 
 export function describeFieldChange(field: string, before: string, after: string): string {
@@ -54,6 +54,9 @@ export function checkCategories(categories: Partial<Categories>): string[] {
     const cat = categories[`${side}Category`];
     const subs = [categories[`${side}SubcategoryOne`], categories[`${side}SubcategoryTwo`]];
     if (cat === '' && subs.some((x) => x)) problems.push(`${side} subcategories set without a ${side} category`);
+    for (const sub of subs) {
+      if (cat && sub && !sub.startsWith(`${cat}_`)) problems.push(`${side} subcategory ${sub} does not belong to ${side} category ${cat}`);
+    }
   }
   return problems;
 }
@@ -83,7 +86,7 @@ interface PlanInput {
 /** Reads live state and diffs it against the metadata. Read-only. */
 export async function planListing({ s, meta, wantedVersion, demoPassword }: PlanInput): Promise<ListingPlan> {
   const api = s.api;
-  const versions = await api.listVersions(VERSIONS_READ);
+  const versions = await api.listVersions();
   const version = targetVersion(versions, wantedVersion, { allowLive: true });
   const versionEditable = EDITABLE_STATES.has(version.state);
   const info = appInfoFor(await api.listAppInfos(), version);

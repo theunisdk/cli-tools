@@ -174,7 +174,8 @@ Mutating commands print `MODE: validate-only (no --commit)` or `MODE: --commit (
 with nothing to do prints `No changes: live App Store Connect already matches.` Otherwise the run
 lists `Changes (n):`. With `--commit` it applies them one by one, re-reads App Store Connect, and
 fails if anything still differs. App Store Connect has no transaction: when a change fails, the
-error lists what was applied before it and what was not.
+error lists what was applied before it and what was not. The failing change itself may be partly
+applied (a screenshot group with some placements removed, say): re-run to see what is left.
 
 ### `status`
 
@@ -224,7 +225,8 @@ appstore notes [--version 2.5.2] [--commit]
 
 Sets What's New per locale from `<locale>/release_notes.txt` (max 4000 chars) on the editable
 version. The defaultLocale must have notes. Each locale must already exist on the version: add a
-new locale with `push-listing` first.
+new locale with `push-listing` first. An app's first release has no What's New, so `notes`
+refuses it.
 
 ### `push-screenshots`
 
@@ -262,7 +264,10 @@ Preflight lists every problem in one error:
 - No screenshots for the primary locale, or a screenshot that FAILED processing.
 - An empty app name, or no primary category.
 - Missing App Review contact details, or a required demo account without a user name or password.
-- A review submission already waiting or in review.
+- A review submission already open: waiting for review or in review (wait, or cancel it in App
+  Store Connect), rejected with `UNRESOLVED_ISSUES` (answer App Review and resubmit in App Store
+  Connect; the CLI does not resubmit a rejected submission), or canceling or completing (re-run
+  in a few minutes).
 
 Then, in order:
 

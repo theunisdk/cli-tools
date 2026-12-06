@@ -1,21 +1,13 @@
 import type { ReleaseType, ReviewSubmission, Version } from '../api';
 import { AscCliError } from '../errors';
 import { type Change, type MutationOptions, type Outcome, runPlan } from '../plan';
-import { EDITABLE_STATES, LIVE_STATE, openApp, type Session, targetVersion, VERSIONS_READ } from '../session';
+import { EDITABLE_STATES, LIVE_STATE, openApp, type Session, targetVersion, RELEASED_STATES } from '../session';
 import { appInfoFor } from './pull';
 import { OPEN_SUBMISSION_STATES } from './status';
 import { checkBuild } from './version';
 
 export const RELEASE_TYPES: ReleaseType[] = ['MANUAL', 'AFTER_APPROVAL', 'SCHEDULED'];
-/** A version in one of these was released at some point, so the next one needs What's New. */
-const RELEASED_STATES = new Set([
-  LIVE_STATE,
-  'REPLACED_WITH_NEW_VERSION',
-  'PROCESSING_FOR_DISTRIBUTION',
-  'READY_FOR_SALE',
-  'DEVELOPER_REMOVED_FROM_SALE',
-  'REMOVED_FROM_SALE',
-]);
+
 const SUBMITTED_STATES = new Set(['WAITING_FOR_REVIEW', 'IN_REVIEW']);
 
 export interface SubmitOptions extends MutationOptions {
@@ -46,7 +38,7 @@ async function preflight(s: Session, version: Version, primaryLocale: string): P
 
   const locs = await s.api.listVersionLocalizations(version.id);
   if (locs.length === 0) problems.push(`${v} has no localizations`);
-  const versions = await s.api.listVersions(VERSIONS_READ);
+  const versions = await s.api.listVersions();
   const firstRelease = !versions.some((x) => x.id !== version.id && RELEASED_STATES.has(x.state));
   for (const l of locs) {
     if (!l.description.trim()) problems.push(`${l.locale}: description is empty`);
@@ -105,7 +97,7 @@ export async function submit(s: Session, opts: SubmitOptions): Promise<Outcome> 
   const releaseDate = opts.releaseDate !== undefined ? parseReleaseDate(opts.releaseDate, now) : undefined;
 
   const app = await openApp(s);
-  const version = targetVersion(await s.api.listVersions(VERSIONS_READ), opts.version, { allowLive: false });
+  const version = targetVersion(await s.api.listVersions(), opts.version, { allowLive: false });
   if (!EDITABLE_STATES.has(version.state)) {
     throw new AscCliError(`version ${version.versionString} is ${version.state}; only an editable version can be submitted`);
   }
@@ -114,8 +106,14 @@ export async function submit(s: Session, opts: SubmitOptions): Promise<Outcome> 
   const submissions = await s.api.listReviewSubmissions();
   const submitted = submissions.filter((x) => OPEN_SUBMISSION_STATES.has(x.state) && x.state !== 'READY_FOR_REVIEW');
   if (submitted.length) {
+    const advice = (x: ReviewSubmission) =>
+      x.state === 'UNRESOLVED_ISSUES'
+        ? 'App Review found issues; answer them and resubmit in App Store Connect (the CLI does not resubmit a rejected submission)'
+        : x.state === 'WAITING_FOR_REVIEW' || x.state === 'IN_REVIEW'
+          ? 'wait for the review, or cancel it in App Store Connect'
+          : 'App Store Connect is still settling it; re-run in a few minutes';
     throw new AscCliError(
-      `a review submission is already open: ${submitted.map((x) => `${x.id} [${x.state}]`).join(', ')}; wait for it or cancel it in App Store Connect`,
+      `a review submission is already open:\n${submitted.map((x) => `  ${x.id} [${x.state}]: ${advice(x)}`).join('\n')}`,
     );
   }
   const drafts = submissions.filter((x) => x.state === 'READY_FOR_REVIEW');

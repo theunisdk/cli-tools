@@ -205,9 +205,9 @@ export class FakeAsc implements AscApi {
     return { ...this.app };
   }
 
-  async listVersions(limit: number): Promise<Version[]> {
-    this.record('listVersions', limit);
-    return clone(this.versions.slice(0, limit));
+  async listVersions(): Promise<Version[]> {
+    this.record('listVersions');
+    return clone(this.versions);
   }
 
   async getVersion(versionId: string): Promise<Version> {

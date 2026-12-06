@@ -38,6 +38,8 @@ export interface HttpOptions {
   baseUrl?: string;
   /** Retries after HTTP 429 (and, for GET only, after 5xx). */
   maxRetries?: number;
+  /** Per request, response body included. */
+  timeoutMs?: number;
 }
 
 export interface UploadOperation {
@@ -75,6 +77,7 @@ async function readErrors(res: Response): Promise<AscErrorItem[]> {
 export class AscHttp {
   private token?: Token;
   private readonly baseUrl: string;
+  private readonly timeoutMs: number;
   private readonly maxRetries: number;
 
   constructor(
@@ -83,6 +86,7 @@ export class AscHttp {
     private readonly deps: HttpDeps = defaultHttpDeps,
   ) {
     this.baseUrl = opts.baseUrl ?? BASE_URL;
+    this.timeoutMs = opts.timeoutMs ?? 120_000;
     this.maxRetries = opts.maxRetries ?? 5;
   }
 
@@ -113,13 +117,26 @@ export class AscHttp {
     return url.toString();
   }
 
+  private async send(url: string, isWrite: boolean, what: string, init: RequestInit): Promise<Response> {
+    try {
+      return await this.deps.fetch(url, { ...init, signal: AbortSignal.timeout(this.timeoutMs) });
+    } catch (err) {
+      if ((err as Error).name !== 'TimeoutError') throw err;
+      const outcome = isWrite ? '; it may or may not have been applied, so re-run to see what is left' : '';
+      throw new AscCliError(`${what}: no response after ${Math.round(this.timeoutMs / 1000)}s${outcome}`);
+    }
+  }
+
   /** One API call. Resolves to the parsed body, or undefined for 204. Throws AscApiError on any non-2xx. */
   async request(method: string, path: string, opts: { query?: Query; body?: unknown } = {}): Promise<Document | undefined> {
     const url = this.url(path, opts.query);
+    if (new URL(url).origin !== new URL(this.baseUrl).origin) {
+      throw new AscCliError(`refusing to send the API token to ${new URL(url).origin}, which is not App Store Connect`);
+    }
     const shown = url.replace(this.baseUrl, '');
     this.guard(method, shown);
     for (let attempt = 0; ; attempt++) {
-      const res = await this.deps.fetch(url, {
+      const res = await this.send(url, method !== 'GET', `${method} ${shown}`, {
         method,
         headers: {
           Authorization: `Bearer ${this.bearer()}`,
@@ -189,7 +206,7 @@ export class AscHttp {
       throw new AscCliError(`upload operation wants bytes ${op.offset}..${op.offset + op.length} of a ${data.length}-byte file`);
     }
     for (let attempt = 0; ; attempt++) {
-      const res = await this.deps.fetch(op.url, {
+      const res = await this.send(op.url, true, `upload part at offset ${op.offset}`, {
         method: op.method,
         headers: Object.fromEntries(op.requestHeaders.map((h) => [h.name, h.value])),
         body: new Uint8Array(chunk),
@@ -209,7 +226,7 @@ export class AscHttp {
 
   /** Plain GET of a public URL (image renditions). */
   async download(url: string): Promise<Buffer> {
-    const res = await this.deps.fetch(url, { method: 'GET' });
+    const res = await this.send(url, false, `download of ${url}`, { method: 'GET' });
     if (!res.ok) throw new AscCliError(`download failed: HTTP ${res.status} for ${url}`);
     return Buffer.from(await res.arrayBuffer());
   }

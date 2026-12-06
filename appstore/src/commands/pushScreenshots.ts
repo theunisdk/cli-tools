@@ -3,7 +3,7 @@ import { AscCliError } from '../errors';
 import { assertNoProblems, checkScreenshotSet } from '../limits';
 import { type LocalImage, type LocalScreenshotSet, readLocalScreenshots } from '../metadata';
 import { type Change, type MutationOptions, type Outcome, runPlan } from '../plan';
-import { openApp, requireEditable, type Session, targetVersion, VERSIONS_READ } from '../session';
+import { openApp, requireEditable, type Session, targetVersion } from '../session';
 
 /** Image states that mean processing finished and the image can be placed. Any other state is waited on. */
 const READY_IMAGE_STATES = new Set(['COMPLETE', 'PREPARE_FOR_SUBMISSION', 'READY_FOR_REVIEW', 'WAITING_FOR_REVIEW', 'IN_REVIEW', 'ACCEPTED', 'APPROVED']);
@@ -138,7 +138,7 @@ export async function pushScreenshots(s: Session, root: string, opts: Screenshot
     'screenshots',
   );
 
-  const version = targetVersion(await s.api.listVersions(VERSIONS_READ), opts.version, { allowLive: false });
+  const version = targetVersion(await s.api.listVersions(), opts.version, { allowLive: false });
   requireEditable(version, 'push-screenshots');
   const libraryId = await s.api.getAssetLibraryId();
 

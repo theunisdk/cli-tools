@@ -61,7 +61,7 @@ install_node_cli() {
     local build='command -v node >/dev/null && command -v pnpm >/dev/null || { echo "$2: needs node and pnpm on PATH" >&2; exit 3; }
 cd "$1" && pnpm install --frozen-lockfile && pnpm build'
     echo "Building: $name"
-    "${as_user[@]}" bash -lc "$build" _ "$SCRIPT_DIR/$name" "$name" || return 1
+    ${as_user[@]+"${as_user[@]}"} bash -lc "$build" _ "$SCRIPT_DIR/$name" "$name" || return 1
     echo "Installing: $name"
     install -m 755 "$SCRIPT_DIR/$name/dist/$name.cjs" "$PREFIX/$name"
 }

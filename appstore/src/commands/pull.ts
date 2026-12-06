@@ -2,8 +2,8 @@ import type { AppInfo, Version } from '../api';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { AscCliError } from '../errors';
-import { LOCALE_RE, type MetadataSnapshot, type ReviewTextFields, writeMetadata, writeScreenshotSet } from '../metadata';
-import { EDITABLE_STATES, LIVE_STATE, openApp, pickVersions, type Session, targetVersion, VERSIONS_READ } from '../session';
+import { LOCALE_RE, type MetadataSnapshot, SCREENSHOTS_DIR, type ReviewTextFields, writeMetadata, writeScreenshotSet } from '../metadata';
+import { EDITABLE_STATES, LIVE_STATE, openApp, pickVersions, type Session, targetVersion } from '../session';
 
 const isLiveInfo = (i: AppInfo) => i.state === LIVE_STATE;
 const isEditableInfo = (i: AppInfo) => EDITABLE_STATES.has(i.state);
@@ -41,7 +41,7 @@ export function renditionUrl(templateUrl: string, width: number, height: number)
  */
 export async function pull(s: Session, root: string, opts: { version?: string; screenshots?: boolean }): Promise<void> {
   await openApp(s);
-  const versions = await s.api.listVersions(VERSIONS_READ);
+  const versions = await s.api.listVersions();
   const version = targetVersion(versions, opts.version, { allowLive: true });
   const { editable } = pickVersions(versions);
   if (!editable && opts.version === undefined) s.io.err(`note: no editable version; pulling live version ${version.versionString}`);
@@ -124,6 +124,16 @@ export async function pull(s: Session, root: string, opts: { version?: string; s
     s.io.out(`screenshots/${set.locale}/${set.group}: ${set.images.length} rendition(s)`);
   }
   if (opts.screenshots) {
+    const pulledGroups = new Set(shots.map((x) => `${x.locale}/${x.group}`));
+    const base = join(root, SCREENSHOTS_DIR);
+    for (const locale of existsSync(base) ? readdirSync(base) : []) {
+      if (!statSync(join(base, locale)).isDirectory()) continue;
+      for (const group of readdirSync(join(base, locale))) {
+        if (!pulledGroups.has(`${locale}/${group}`) && statSync(join(base, locale, group)).isDirectory()) {
+          s.io.err(`note: local screenshots/${locale}/${group}/ is not live on version ${version.versionString}; left in place (push-screenshots would upload it)`);
+        }
+      }
+    }
     s.io.err(
       'note: screenshots are re-encoded renditions, not the uploaded files; push-screenshots treats them as new images. ' +
         'Replace them with the originals before pushing.',

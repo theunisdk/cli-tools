@@ -94,3 +94,39 @@ describe('pull', () => {
     expect(s.cap.err).toContain('note: local locale de-DE/ is not live on version 2.0.0; left in place (push-listing would add it)');
   });
 });
+
+describe('pre-PR review round', () => {
+  it('a subcategory from another category is refused before writing', async () => {
+    const { checkCategories } = await import('../src/commands/pushListing');
+    expect(checkCategories({ primaryCategory: 'ENTERTAINMENT', primarySubcategoryOne: 'GAMES_CARD' })).toEqual([
+      'primary subcategory GAMES_CARD does not belong to primary category ENTERTAINMENT',
+    ]);
+    expect(checkCategories({ primaryCategory: 'GAMES', primarySubcategoryOne: 'GAMES_CARD' })).toEqual([]);
+  });
+
+  it('a failed change says it may be partly applied', async () => {
+    const cap = captureIO();
+    await expect(
+      runPlan(cap.io, { commit: true }, [{ describe: 'x', apply: async () => { throw new Error('boom'); } }]),
+    ).rejects.toThrow('the failing change may be partly applied; re-run to see what is left');
+  });
+
+  it('notes refuses an app\'s first release', async () => {
+    const { notes } = await import('../src/commands/notes');
+    const fake = new FakeAsc(standardSeed());
+    fake.version('1.0.0').state = 'REJECTED_BY_SOMETHING';
+    const root = metadataDir({ 'en-US/release_notes.txt': 'New\n' });
+    await expect(notes(session(fake), root, { commit: true })).rejects.toThrow("is the app's first release, which has no What's New");
+    expect(fake.writes()).toEqual([]);
+  });
+
+  it('pull --screenshots names a local group folder that is not live', async () => {
+    const { pull } = await import('../src/commands/pull');
+    const root = metadataDir({ [`screenshots/en-US/${IPAD_GROUP.id}/01.png`]: 'x' });
+    const s = session(new FakeAsc(standardSeed()));
+    await pull(s, root, { screenshots: true });
+    expect(s.cap.err).toContain(
+      `note: local screenshots/en-US/${IPAD_GROUP.id}/ is not live on version 2.0.0; left in place (push-screenshots would upload it)`,
+    );
+  });
+});

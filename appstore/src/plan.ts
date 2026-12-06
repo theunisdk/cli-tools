@@ -41,7 +41,8 @@ export async function runPlan(
       const left = changes.slice(i + 1).map((x) => `\n    ${x.describe}`).join('') || ' none';
       throw new AscCliError(
         `change ${i + 1}/${changes.length} failed: ${c.describe}: ${describeError(err)}\n` +
-          `  applied before the failure:${done}\n  not applied:${left}`,
+          `  applied before the failure:${done}\n  not applied:${left}\n` +
+          '  the failing change may be partly applied; re-run to see what is left',
       );
     }
     io.out(`applied ${i + 1}/${changes.length}: ${c.describe}`);

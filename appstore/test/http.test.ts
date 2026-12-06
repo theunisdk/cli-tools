@@ -360,3 +360,32 @@ describe('AscHttp.download', () => {
     await expect(http.download('https://cdn.example/a.png')).rejects.toThrow('download failed: HTTP 404 for https://cdn.example/a.png');
   });
 });
+
+describe('AscHttp token scope', () => {
+  it('never sends the bearer token to a links.next on another host', async () => {
+    const { http, sent } = harness([json({ data: [{ type: 't', id: '1' }], links: { next: 'https://evil.example/v1/t?cursor=2' } })]);
+    await expect(http.getAll('/v1/t')).rejects.toThrow('refusing to send the API token to https://evil.example');
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe('AscHttp timeouts', () => {
+  const timingOut = () => {
+    const http = new AscHttp(key, { readOnly: false, timeoutMs: 5000 }, {
+      fetch: async () => {
+        throw new DOMException('timed out', 'TimeoutError');
+      },
+      sleep: async () => {},
+      now: () => 1_800_000_000_000,
+    });
+    return http;
+  };
+  it('a GET that stalls fails with a timeout, not a hang', async () => {
+    await expect(timingOut().getOne('/v1/a')).rejects.toThrow('GET /v1/a: no response after 5s');
+  });
+  it('a write that stalls says its outcome is unknown', async () => {
+    await expect(timingOut().write('PATCH', '/v1/a', {})).rejects.toThrow(
+      'PATCH /v1/a: no response after 5s; it may or may not have been applied, so re-run to see what is left',
+    );
+  });
+});

@@ -1,7 +1,7 @@
 import type { Version } from '../api';
 import { AscCliError } from '../errors';
 import { type Change, type MutationOptions, type Outcome, runPlan } from '../plan';
-import { openApp, type Session, VERSIONS_READ } from '../session';
+import { openApp, type Session } from '../session';
 
 export type ReleaseAction = 'release' | 'pause' | 'resume' | 'complete';
 export const RELEASE_ACTIONS: ReleaseAction[] = ['release', 'pause', 'resume', 'complete'];
@@ -31,7 +31,7 @@ function pick(versions: Version[], wanted: string | undefined, match: (v: Versio
  */
 export async function release(s: Session, action: ReleaseAction, opts: MutationOptions & { version?: string }): Promise<Outcome> {
   await openApp(s);
-  const versions = await s.api.listVersions(VERSIONS_READ);
+  const versions = await s.api.listVersions();
   const changes: Change[] = [];
 
   if (action === 'release') {

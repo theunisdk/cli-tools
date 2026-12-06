@@ -159,7 +159,7 @@ describe('getVersion', () => {
 describe('listVersions', () => {
   const none = { build: rel('builds', null), appStoreVersionPhasedRelease: rel('x', null), appStoreReviewDetail: rel('x', null) };
 
-  it('filters iOS, passes limit and includes, and sorts newest createdDate first', async () => {
+  it('filters iOS, reads 200 a page with includes, and sorts newest createdDate first', async () => {
     const { api, sent } = harness([
       doc({
         data: [
@@ -169,25 +169,33 @@ describe('listVersions', () => {
         ],
       }),
     ]);
-    const versions = await api.listVersions(5);
+    const versions = await api.listVersions();
     expect(versions.map((v) => v.id)).toEqual(['new', 'old', 'undated']);
     expect(sent[0]!.path).toBe(`/v1/apps/${APP_ID}/appStoreVersions`);
-    expect(sent[0]!.query).toEqual({ 'filter[platform]': 'IOS', limit: '5', include: 'build,appStoreVersionPhasedRelease,appStoreReviewDetail' });
+    expect(sent[0]!.query).toEqual({ 'filter[platform]': 'IOS', limit: '200', include: 'build,appStoreVersionPhasedRelease,appStoreReviewDetail' });
+  });
+
+  it('follows links.next, so an app with many versions still finds its newest', async () => {
+    const { api } = harness([
+      doc({ data: [versionResource({ id: 'old', attributes: { createdDate: '2020-01-01T00:00:00Z' }, relationships: none })], links: { next: 'https://api.appstoreconnect.apple.com/v1/apps/x/appStoreVersions?cursor=2' } }),
+      doc({ data: [versionResource({ id: 'new', attributes: { createdDate: '2026-01-01T00:00:00Z' }, relationships: none })] }),
+    ]);
+    expect((await api.listVersions()).map((v) => v.id)).toEqual(['new', 'old']);
   });
 
   it('an empty list is a real empty', async () => {
-    expect(await harness([doc({ data: [] })]).api.listVersions(5)).toEqual([]);
+    expect(await harness([doc({ data: [] })]).api.listVersions()).toEqual([]);
   });
 
   it('a non-collection response is an error, not an empty list', async () => {
-    await expect(harness([doc({ data: null })]).api.listVersions(5)).rejects.toThrow('expected a collection');
-    await expect(harness([noContent]).api.listVersions(5)).rejects.toThrow('expected a collection');
+    await expect(harness([doc({ data: null })]).api.listVersions()).rejects.toThrow('expected a collection');
+    await expect(harness([noContent]).api.listVersions()).rejects.toThrow('expected a collection');
   });
 
   it('a version missing an included relationship fails the whole list', async () => {
     const r = versionResource({ relationships: none });
     r.relationships = without(r.relationships!, 'appStoreReviewDetail');
-    await expect(harness([doc({ data: [r] })]).api.listVersions(5)).rejects.toThrow('relationship appStoreReviewDetail missing');
+    await expect(harness([doc({ data: [r] })]).api.listVersions()).rejects.toThrow('relationship appStoreReviewDetail missing');
   });
 });
 
@@ -484,6 +492,12 @@ describe('uploadImage', () => {
   it('throws when the operations overlap and leave bytes unsent, even though their lengths sum to the size', async () => {
     const { api } = harness([created([op(0, 5), op(0, 5)]), ok, ok, patched]);
     await expect(api.uploadImage('lib-1', 'a.png', 'ref', data)).rejects.toThrow(AscCliError);
+  });
+
+  it('a duplicate part that covers the whole file twice is refused before any PUT', async () => {
+    const { api, sent } = harness([created([op(0, 10), op(0, 10)])]);
+    await expect(api.uploadImage('lib-1', 'a.png', 'ref', data)).rejects.toThrow('do not cover the 10-byte file exactly once');
+    expect(sent).toHaveLength(1);
   });
 
   it('a failed PUT stops before the PATCH', async () => {
