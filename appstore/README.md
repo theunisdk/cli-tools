@@ -352,9 +352,11 @@ check `appstore status` after `--commit`. Update this note once one has gone thr
 Answer and resubmit those in App Store Connect. The version must still be in an editable state,
 and the preflight above still runs.
 
-If a step fails under `--commit`, the error says which items were marked resolved and that the
-submission was not resubmitted. Re-run `appstore submit --commit` to finish (an item no longer
-`REJECTED` is not marked again), or resubmit it from App Review in App Store Connect.
+The run prints the state App Store Connect reports for each item after `resolved: true`. If a step
+fails under `--commit`, the error names the items App Store Connect accepted `resolved: true` for,
+and says whether the submission was resubmitted. A timeout may have applied: check `appstore
+status` first. Re-run `appstore submit --commit` to finish (an item no longer `REJECTED` is not
+marked again), or resubmit it from App Review in App Store Connect.
 
 ### `release`
 

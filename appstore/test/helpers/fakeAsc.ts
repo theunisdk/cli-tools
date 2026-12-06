@@ -21,6 +21,7 @@ import type {
   VersionLocalization,
   VersionLocalizationFields,
 } from '../../src/api';
+import { AscApiError } from '../../src/errors';
 import { inspectImage } from '../../src/imageinfo';
 import { png } from './images';
 import { WRITE_METHODS } from '../../src/api';
@@ -443,7 +444,11 @@ export class FakeAsc implements AscApi {
     const items = this.items.get(submissionId) ?? [];
     if (items.length === 0) throw new Error('fake: cannot submit an empty review submission');
     const rejected = items.filter((i) => i.state === 'REJECTED');
-    if (rejected.length) throw new Error(`fake: HTTP 409 items ${rejected.map((i) => i.id).join(', ')} are still REJECTED`);
+    if (rejected.length) {
+      throw new AscApiError('PATCH', `/v1/reviewSubmissions/${submissionId}`, 409, [
+        { code: 'STATE_ERROR', detail: `items ${rejected.map((i) => i.id).join(', ')} are still REJECTED` },
+      ]);
+    }
     s.state = 'WAITING_FOR_REVIEW';
     s.submittedDate = '2099-01-02T00:00:00Z';
     s.versionId = items[0]!.versionId;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { WRITE_METHODS } from '../src/api';
+import { AscApiError, AscCliError } from '../src/errors';
 import { submit, type SubmitOptions } from '../src/commands/submit';
 import { FakeAsc, type FakeSeed, IPHONE_GROUP } from './helpers/fakeAsc';
 import { appRepo, runCli, session, standardSeed } from './helpers/fixtures';
@@ -183,6 +184,9 @@ describe('submit: resubmit after App Review rejects the version', () => {
     return fake;
   }
 
+  const STATE_ERROR = (path: string) => new AscApiError('PATCH', path, 409, [{ code: 'STATE_ERROR', detail: 'refused' }]);
+  const TIMEOUT = (path: string) => new AscCliError(`PATCH ${path}: no response after 30s; it may or may not have been applied, so re-run to see what is left`);
+
   const errorOf = async (fake: FakeAsc, opts: SubmitOptions = commit) =>
     ((await submit(session(fake), opts).catch((e: Error) => e)) as Error).message;
 
@@ -229,10 +233,37 @@ describe('submit: resubmit after App Review rejects the version', () => {
     expect(fake.submissions[0]!.state).toBe('WAITING_FOR_REVIEW');
   });
 
-  it('items already resolved (READY_FOR_REVIEW): only the resubmit is planned', async () => {
+  it('items already resolved (READY_FOR_REVIEW): only the resubmit is planned, and the plan says so', async () => {
     const fake = rejected([{ ...REJECTED_ITEM, state: 'READY_FOR_REVIEW' }]);
-    await submit(session(fake), commit);
+    const s = session(fake);
+    await submit(s, commit);
+    expect(s.cap.out).toContain('  version 2.0.0: resubmit review submission sub-r for App Review (no REJECTED items left to resolve, releaseType AFTER_APPROVAL)');
     expect(fake.writes()).toEqual(['submitReviewSubmission']);
+  });
+
+  it('the state App Store Connect reports after each resolve is printed', async () => {
+    const fake = rejected();
+    const s = session(fake);
+    await submit(s, commit);
+    expect(s.cap.err).toContain('review submission item it-1: resolved: true accepted, state now READY_FOR_REVIEW');
+  });
+
+  it('--no-phased removes an INACTIVE phased release before resolving', async () => {
+    const fake = rejected();
+    fake.version('2.0.0').phasedRelease = { id: 'pr-1', state: 'INACTIVE' };
+    await submit(session(fake), { ...commit, phased: false });
+    expect(fake.writes()).toEqual(['deletePhasedRelease', 'resolveReviewSubmissionItem', 'submitReviewSubmission']);
+  });
+
+  it('a submission with no appStoreVersionForReview is judged by its items', async () => {
+    const fake = rejected([{ id: 'it-9', state: 'REJECTED', versionId: 'ver-live' }]);
+    delete fake.submissions[0]!.versionId;
+    expect(await errorOf(fake)).toBe(
+      'review submission sub-r [UNRESOLVED_ISSUES] holds items other than version 2.0.0: it-9 (version 1.0.0); answer App Review and resubmit in App Store Connect',
+    );
+    const ok = rejected();
+    delete ok.submissions[0]!.versionId;
+    expect(await submit(session(ok), commit)).toBe('committed');
   });
 
   it('--version naming the rejected version works the same', async () => {
@@ -297,7 +328,7 @@ describe('submit: resubmit after App Review rejects the version', () => {
       await refuses(
         rejected([REJECTED_ITEM], [{ id: 'sub-w', state: 'IN_REVIEW', items: [] }]),
         'a review submission is already open:\n' +
-          '  sub-r [UNRESOLVED_ISSUES]: App Review found issues; the CLI resubmits it only when no other review submission is open\n' +
+          '  sub-r [UNRESOLVED_ISSUES]: App Review found issues; re-run to resubmit it once the other submission is no longer open, or resubmit it in App Store Connect\n' +
           '  sub-w [IN_REVIEW]: wait for the review, or cancel it in App Store Connect',
       );
     });
@@ -322,35 +353,39 @@ describe('submit: resubmit after App Review rejects the version', () => {
 
   describe('partial failure under --commit says what was left and how to finish', () => {
     const FINISH = 're-run `appstore submit --commit` to finish, or resubmit it from App Review in App Store Connect';
+    const NOT_RESUBMITTED = 'review submission sub-r was not resubmitted and should still be UNRESOLVED_ISSUES';
 
-    it('the first resolve fails: nothing resolved, submission not resubmitted', async () => {
-      const fake = rejected().failOn('resolveReviewSubmissionItem', new Error('HTTP 409 STATE_ERROR'));
+    it('the first resolve is refused: nothing resolved, submission not resubmitted', async () => {
+      const fake = rejected().failOn('resolveReviewSubmissionItem', STATE_ERROR('/v1/reviewSubmissionItems/it-1'));
       const msg = await errorOf(fake);
-      expect(msg).toContain('change 1/2 failed: review submission sub-r [UNRESOLVED_ISSUES]: mark rejected item it-1 (version 2.0.0) resolved: HTTP 409 STATE_ERROR');
-      expect(msg).toContain(
-        `(review submission sub-r was not resubmitted and should still be UNRESOLVED_ISSUES; no item was marked resolved; ${FINISH})`,
-      );
+      expect(msg).toContain('change 1/2 failed: review submission sub-r [UNRESOLVED_ISSUES]: mark rejected item it-1 (version 2.0.0) resolved: PATCH /v1/reviewSubmissionItems/it-1 -> HTTP 409');
+      expect(msg).toContain(`(${NOT_RESUBMITTED}; it-1 was not marked resolved; ${FINISH})`);
       expect(msg).toContain('not applied:\n    version 2.0.0: resubmit review submission sub-r for App Review (releaseType AFTER_APPROVAL)');
       expect(fake.writes()).toEqual(['resolveReviewSubmissionItem']);
     });
 
-    it('the second resolve fails: names the item that was resolved and the one that was not', async () => {
+    it('a resolve that times out may have applied, and says so', async () => {
+      const fake = rejected().failOn('resolveReviewSubmissionItem', TIMEOUT('/v1/reviewSubmissionItems/it-1'));
+      expect(await errorOf(fake)).toContain(`(${NOT_RESUBMITTED}; it-1 may or may not have been marked resolved; ${FINISH})`);
+    });
+
+    it('the second resolve fails: names the item that was accepted and the one that was not', async () => {
       const fake = rejected([REJECTED_ITEM, { id: 'it-2', state: 'REJECTED', versionId: 'ver-edit' }]);
       const real = fake.resolveReviewSubmissionItem.bind(fake);
       fake.resolveReviewSubmissionItem = async (id: string) => {
-        if (id === 'it-2') throw new Error('HTTP 500');
+        if (id === 'it-2') throw STATE_ERROR('/v1/reviewSubmissionItems/it-2');
         return real(id);
       };
       expect(await errorOf(fake)).toContain(
-        `HTTP 500\n  (review submission sub-r was not resubmitted and should still be UNRESOLVED_ISSUES; item(s) it-1 were marked resolved, it-2 was not; ${FINISH})`,
+        `(${NOT_RESUBMITTED}; resolved: true was accepted for it-1 (App Store Connect reports it READY_FOR_REVIEW); it-2 was not marked resolved; ${FINISH})`,
       );
     });
 
     it('items resolved but the submit PATCH refused: says so, and a re-run finishes with the submit alone', async () => {
-      const fake = rejected().failOn('submitReviewSubmission', new Error('HTTP 409 STATE_ERROR'), 1);
+      const fake = rejected().failOn('submitReviewSubmission', STATE_ERROR('/v1/reviewSubmissions/sub-r'), 1);
       const msg = await errorOf(fake);
-      expect(msg).toContain('change 2/2 failed: version 2.0.0: resubmit review submission sub-r for App Review (releaseType AFTER_APPROVAL): HTTP 409 STATE_ERROR');
-      expect(msg).toContain(`(review submission sub-r was not resubmitted and should still be UNRESOLVED_ISSUES; item(s) it-1 were marked resolved; ${FINISH})`);
+      expect(msg).toContain('change 2/2 failed: version 2.0.0: resubmit review submission sub-r for App Review (releaseType AFTER_APPROVAL): PATCH /v1/reviewSubmissions/sub-r -> HTTP 409');
+      expect(msg).toContain(`(${NOT_RESUBMITTED}; resolved: true was accepted for it-1 (App Store Connect reports it READY_FOR_REVIEW); ${FINISH})`);
       expect(msg).toContain('applied before the failure:\n    review submission sub-r [UNRESOLVED_ISSUES]: mark rejected item it-1 (version 2.0.0) resolved');
       expect(fake.submissions[0]!.state).toBe('UNRESOLVED_ISSUES');
 
@@ -360,12 +395,19 @@ describe('submit: resubmit after App Review rejects the version', () => {
       expect(fake.submissions[0]!.state).toBe('WAITING_FOR_REVIEW');
     });
 
-    it('a resolve that answers ok but leaves the item REJECTED surfaces as the refused submit, not as success', async () => {
+    it('a submit PATCH that times out may have resubmitted: says to check status first', async () => {
+      const fake = rejected().failOn('submitReviewSubmission', TIMEOUT('/v1/reviewSubmissions/sub-r'));
+      const msg = await errorOf(fake);
+      expect(msg).toContain('review submission sub-r may or may not have been resubmitted; check `appstore status` before re-running;');
+      expect(msg).not.toContain('should still be UNRESOLVED_ISSUES');
+    });
+
+    it('a resolve that answers ok but leaves the item REJECTED: the refused submit reports the state App Store Connect gave', async () => {
       const fake = rejected();
       fake.ignoreResolve = true;
       const msg = await errorOf(fake);
-      expect(msg).toContain('fake: HTTP 409 items it-1 are still REJECTED');
-      expect(msg).toContain('item(s) it-1 were marked resolved');
+      expect(msg).toContain('items it-1 are still REJECTED');
+      expect(msg).toContain(`(${NOT_RESUBMITTED}; resolved: true was accepted for it-1 (App Store Connect reports it REJECTED); ${FINISH})`);
       expect(fake.submissions[0]!.state).toBe('UNRESOLVED_ISSUES');
     });
 
@@ -374,7 +416,7 @@ describe('submit: resubmit after App Review rejects the version', () => {
       fake.submitReviewSubmission = async (id: string) => ({ id, state: 'UNRESOLVED_ISSUES' });
       expect(await errorOf(fake)).toContain(
         'review submission sub-r is UNRESOLVED_ISSUES after resubmitting, expected WAITING_FOR_REVIEW\n' +
-          '  (item(s) it-1 were marked resolved; re-run `appstore submit --commit` to retry, or resubmit it from App Review in App Store Connect)',
+          '  (resolved: true was accepted for it-1 (App Store Connect reports it READY_FOR_REVIEW); re-run `appstore submit --commit` to retry, or resubmit it from App Review in App Store Connect)',
       );
     });
   });
