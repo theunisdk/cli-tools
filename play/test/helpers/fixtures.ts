@@ -59,18 +59,28 @@ export interface ProbeFs {
   readdirSync: (path: string) => unknown;
 }
 
+const MODES_REFUSED = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP']);
+
 /**
  * True when chmod cannot provoke EACCES: root, CAP_DAC_OVERRIDE, or a filesystem that ignores or
- * refuses modes. Only EACCES counts as denied.
+ * refuses modes. Only EACCES counts as denied; any other failure throws.
  */
 export function probePermissionsIgnored(fs: ProbeFs = { chmodSync, readdirSync }): boolean {
   const dir = mkdtempSync(join(tmpdir(), 'play-cli-probe-'));
   try {
-    fs.chmodSync(dir, 0);
-    fs.readdirSync(dir);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code !== 'EACCES';
+    try {
+      fs.chmodSync(dir, 0);
+    } catch (err) {
+      if (MODES_REFUSED.has((err as NodeJS.ErrnoException).code ?? '')) return true;
+      throw err;
+    }
+    try {
+      fs.readdirSync(dir);
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EACCES') return false;
+      throw err;
+    }
   } finally {
     try {
       fs.chmodSync(dir, 0o700);

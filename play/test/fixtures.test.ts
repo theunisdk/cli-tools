@@ -36,6 +36,15 @@ describe('probePermissionsIgnored', () => {
     expect(existsSync(seen.dir!)).toBe(false);
   });
 
+  it('any other failure throws instead of skipping the permission tests, and the probe dir is removed', () => {
+    const viaReaddir = probeFs({ readdir: () => { throw errno('EIO'); } });
+    expect(() => probePermissionsIgnored(viaReaddir.fs)).toThrow('EIO');
+    expect(existsSync(viaReaddir.seen.dir!)).toBe(false);
+    const viaChmod = probeFs({ chmod: () => { throw errno('ENOENT'); } });
+    expect(() => probePermissionsIgnored(viaChmod.fs)).toThrow('ENOENT');
+    expect(existsSync(viaChmod.seen.dir!)).toBe(false);
+  });
+
   it('a failing restore after EACCES still returns and removes the probe dir', () => {
     const { fs, seen } = probeFs({
       chmod: (mode) => { if (mode !== 0) throw errno('EPERM'); },

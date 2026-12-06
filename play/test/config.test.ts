@@ -111,7 +111,47 @@ describe('findConfig / resolveContext: discovery', () => {
     const target = tempDir();
     const link = join(tempDir(), 'x');
     symlinkSync(target, link);
-    expect(() => resolveContext({ dir: link }, '/')).toThrow(`no play.config.json found walking up from --dir ${link} (${target})`);
+    expect(() => resolveContext({ dir: link }, '/')).toThrow(
+      `no play.config.json found walking up from --dir ${link} or its real path ${target}`,
+    );
+  });
+
+  it('--dir through a symlink inside a repo to a folder outside it still uses the repo config', () => {
+    const { repo, root } = appRepo({ promoteRequiresVersionCode: true, key: 'env:FROM_CONFIG' });
+    const outside = tempDir();
+    symlinkSync(outside, join(repo, 'extlink'));
+    for (const flags of [{}, { package: PKG }]) {
+      const ctx = resolveContext({ dir: join(repo, 'extlink'), ...flags }, '/');
+      expect(ctx.configPath).toBe(join(root, 'play.config.json'));
+      expect(ctx.metadataDir).toBe(join(repo, 'extlink'));
+      expect(ctx.config.key).toBe('env:FROM_CONFIG');
+    }
+  });
+
+  it('--dir symlinked into another repo\'s config folder is refused even when a config above the link is fine', () => {
+    const { root } = appRepo({}, { 'en-US/title.txt': 'T' });
+    const { repo: other } = appRepo();
+    const scratch = join(other, 'scratch');
+    mkdirSync(scratch);
+    symlinkSync(join(root, 'en-US'), join(scratch, 'x'));
+    expect(() => resolveContext({ dir: join(scratch, 'x') }, '/')).toThrow(`is inside the metadata dir ${root}`);
+  });
+
+  it('a nesting refusal under a symlinked parent names the paths as given', () => {
+    const { repo } = appRepo();
+    const link = join(tempDir(), 'link');
+    symlinkSync(repo, link);
+    expect(() => resolveContext({ dir: join(link, 'store') }, '/')).toThrow(
+      `is above the metadata dir ${join(link, 'store', 'play')}:`,
+    );
+  });
+
+  it('a nesting refusal with --package and an unreadable config still refuses, with the general hint', () => {
+    const { root } = appRepo({}, { 'en-US/title.txt': 'T' });
+    writeFiles(root, { 'play.config.json': '{' });
+    expect(() => resolveContext({ dir: join(root, 'en-US'), package: 'com.other' }, '/')).toThrow(
+      `is inside the metadata dir ${root}: pass that dir or the app repo root`,
+    );
   });
 
   it('--dir inside the config folder with --package of another app does not suggest passing that dir', () => {

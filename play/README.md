@@ -90,12 +90,15 @@ refuses to run without an explicit `--version-code`.
 ### How the config is found
 
 `play` walks up from `--dir` (else from the cwd). In each folder it checks `play.config.json` and
-`store/play/play.config.json`, and the first match supplies the settings.
+`store/play/play.config.json`, and the first match supplies the settings. When `--dir` is or passes
+through a symlink, `play` also walks up from its real path; a config found only there supplies the
+settings when the walk from `--dir` as given finds none.
 
 - **Metadata dir:** the config's own folder. The exception is a `--dir` that holds no config itself,
   for example a scratch copy inside an app repo. Then `--dir` is the metadata dir, and the settings
   still come from the config above it. A `--dir` above the config's folder (`--dir store`) or inside
-  it (`--dir store/play/en-US`) is an error: pass the config's folder or the app repo root.
+  it (`--dir store/play/en-US`), on either walk, is an error: pass the config's folder or the app
+  repo root. When `--package` names another app than that config, pass a folder outside it.
 - **`--package` matches the config:** the config is used. This is how holodek's
   `promoteRequiresVersionCode` holds even with `--package`.
 - **`--package` differs from the config:** if the config is in `--dir` itself, `play` fails.
@@ -364,7 +367,8 @@ These checks run before any API call. Lengths count Unicode code points, as Play
 
 Every image, of any type, must be a readable PNG or JPEG. For a PNG of any colour type, the image
 data must inflate to the size its header needs and not much more (over 64 KiB extra is refused),
-every row must have a valid filter, and a palette PNG needs its palette. Chunk CRCs are not checked. A JPEG is checked by its header only.
+every row must have a valid filter, and a palette PNG needs its palette. Chunk CRCs are not checked.
+A JPEG is checked by its header only.
 
 All problems are reported together in one error.
 
