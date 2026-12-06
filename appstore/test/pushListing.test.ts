@@ -341,7 +341,7 @@ describe('push-listing: live-only app (no editable version)', () => {
     expect(String(err)).toContain('  - version 1.0.0 copyright: "2026 Example" -> "2027" (version 1.0.0 is READY_FOR_DISTRIBUTION)');
     expect(String(err)).toContain('  - categories secondaryCategory: "" -> "PRODUCTIVITY" (appInfo is READY_FOR_DISTRIBUTION;');
     expect(String(err)).toContain(
-      '  - version 1.0.0 review information update notes: "Sign in with the demo account." -> "N" (version 1.0.0 is READY_FOR_DISTRIBUTION)',
+      '  - version 1.0.0 review information update notes: changed (30 -> 1 chars, value hidden) (version 1.0.0 is READY_FOR_DISTRIBUTION)',
     );
     expect(fake.writes()).toEqual([]);
   });

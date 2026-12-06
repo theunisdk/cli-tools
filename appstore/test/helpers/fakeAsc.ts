@@ -9,6 +9,7 @@ import type {
   LibraryImage,
   PhasedRelease,
   Placement,
+  PreviewPlacement,
   RefData,
   ReleaseType,
   ReviewDetail,
@@ -98,6 +99,8 @@ export class FakeAsc implements AscApi {
   libraryId = 'lib-1';
   images = new Map<string, StoredImage>();
   placements = new Map<string, Placement[]>();
+  /** Live APP_PREVIEW placements per version localization id. */
+  previewPlacements = new Map<string, PreviewPlacement[]>();
   /** Number of getImage polls before an uploaded image leaves UPLOAD_COMPLETE. */
   processingPolls = 1;
   /** State an uploaded image ends in once processed. */
@@ -286,6 +289,11 @@ export class FakeAsc implements AscApi {
     const list = this.placements.get(locId) ?? [];
     const groups = [...new Set(list.map((p) => p.group))].sort();
     return clone(groups.flatMap((g) => list.filter((p) => p.group === g)));
+  }
+
+  async listPreviewPlacements(locId: string): Promise<PreviewPlacement[]> {
+    this.record('listPreviewPlacements', locId);
+    return clone(this.previewPlacements.get(locId) ?? []);
   }
 
   async getImage(imageId: string): Promise<LibraryImage> {

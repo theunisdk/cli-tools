@@ -390,6 +390,30 @@ describe('listScreenshotPlacements', () => {
   });
 });
 
+describe('listPreviewPlacements', () => {
+  it('filters APP_PREVIEW (and drops anything typed otherwise), maps id and group, without the image', async () => {
+    const { api, sent } = harness([
+      doc({
+        data: [
+          { type: 'appAssetLibraryPlacements', id: 'pv-1', attributes: { placementGroup: 'IPHONE_67' } },
+          { type: 'appAssetLibraryPlacements', id: 'pv-2', attributes: {} },
+          { type: 'appAssetLibraryPlacements', id: 'ps-1', attributes: { placementType: 'APP_SCREENSHOT', placementGroup: 'IPHONE_67' } },
+        ],
+      }),
+    ]);
+    expect(await api.listPreviewPlacements('vl-1')).toEqual([
+      { id: 'pv-1', group: 'IPHONE_67' },
+      { id: 'pv-2', group: undefined },
+    ]);
+    expect(sent[0]!.path).toBe('/v1/appStoreVersionLocalizations/vl-1/placements');
+    expect(sent[0]!.query).toEqual({ 'filter[placementType]': 'APP_PREVIEW', limit: '200' });
+  });
+
+  it('an API failure throws, not []', async () => {
+    await expect(harness([doc({ errors: [{ status: '500', detail: 'down' }] }, 500)]).api.listPreviewPlacements('vl-1')).rejects.toThrow();
+  });
+});
+
 describe('toRefData', () => {
   const spec = (specId: string, w: number, h: number, types = ['APP_SCREENSHOT'], extra: Record<string, unknown> = {}) => ({
     specId,
