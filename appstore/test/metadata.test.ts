@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AscCliError } from '../src/errors';
@@ -242,6 +242,53 @@ describe('readLocalScreenshots', () => {
     expect(err.message.endsWith(entry)).toBe(true);
   });
 
+  it('pulled.json maps a file to its live image only while the bytes are the ones pull wrote', () => {
+    const pulled = shot('pulled');
+    const manifest = {
+      images: [
+        { file: '01-a.png', sha256: sha256(pulled), imageId: 'img-a', fileName: 'a.png', fileSize: 10 },
+        { file: '02-b.png', sha256: sha256(shot('b-as-pulled')), imageId: 'img-b', fileName: 'b.png', fileSize: 10 },
+      ],
+    };
+    const root = metadataDir({
+      'screenshots/en-US/IPHONE_67/03-a-renamed.jpg': pulled,
+      'screenshots/en-US/IPHONE_67/02-b.jpg': shot('b-edited'),
+      'screenshots/en-US/IPHONE_67/pulled.json': JSON.stringify(manifest),
+    });
+    const [set] = readLocalScreenshots(root);
+    expect(set!.images.map((i) => [i.name, i.pulledFrom])).toEqual([
+      ['02-b.jpg', []],
+      ['03-a-renamed.jpg', ['img-a']],
+    ]);
+  });
+
+  it('a group folder holding only pulled.json is empty', () => {
+    const root = metadataDir({ 'screenshots/en-US/IPHONE_67/pulled.json': '{"images":[]}' });
+    expect(() => readLocalScreenshots(root)).toThrow('IPHONE_67: empty; delete the folder');
+  });
+
+  it.each([
+    ['truncated JSON', '{"images": [', 'not valid JSON'],
+    ['no images array', '{}', 'expected {"images": [...]}'],
+    ['an entry without imageId', JSON.stringify({ images: [{ file: 'a', sha256: 'a'.repeat(64), fileName: 'a', fileSize: 1 }] }), 'images[0] is not'],
+    ['a short sha256', JSON.stringify({ images: [{ file: 'a', sha256: 'abc', imageId: 'i', fileName: 'a', fileSize: 1 }] }), 'images[0] is not'],
+  ])('a pulled.json with %s is an error, not "no manifest"', (_name, text, msg) => {
+    const root = metadataDir({ 'screenshots/en-US/IPHONE_67/01.jpg': shot('1'), 'screenshots/en-US/IPHONE_67/pulled.json': text });
+    const err = errorOf(() => readLocalScreenshots(root));
+    expect(err).toBeInstanceOf(AscCliError);
+    expect(err.message).toContain('pulled.json: ');
+    expect(err.message).toContain(msg);
+  });
+
+  it('a pulled.json directory, or a misspelt manifest name, is rejected', () => {
+    expect(() => readLocalScreenshots(metadataDir({ 'screenshots/en-US/IPHONE_67/01.jpg': shot('1'), 'screenshots/en-US/IPHONE_67/pulled.json/x': '' }))).toThrow(
+      'screenshots/en-US/IPHONE_67/pulled.json',
+    );
+    expect(() => readLocalScreenshots(metadataDir({ 'screenshots/en-US/IPHONE_67/01.jpg': shot('1'), 'screenshots/en-US/IPHONE_67/pull.json': '{}' }))).toThrow(
+      'screenshots/en-US/IPHONE_67/pull.json',
+    );
+  });
+
   it('a directory named like an image is rejected', () => {
     const root = metadataDir({ 'screenshots/en-US/IPHONE_67/1.png/inner': 'x' });
     expect(() => readLocalScreenshots(root)).toThrow('screenshots/en-US/IPHONE_67/1.png');
@@ -249,10 +296,16 @@ describe('readLocalScreenshots', () => {
 });
 
 describe('writeScreenshotSet', () => {
-  it('replaces the group folder with exactly the given images', () => {
-    const root = metadataDir({ 'screenshots/en-US/IPHONE_67/old.png': 'old' });
-    const paths = writeScreenshotSet(root, 'en-US', 'IPHONE_67', [{ name: '01.jpg', data: shot('1') }]);
+  it('replaces the group folder with exactly the given images and their pulled.json', () => {
+    const root = metadataDir({ 'screenshots/en-US/IPHONE_67/old.png': 'old', 'screenshots/en-US/IPHONE_67/pulled.json': '{"images":[]}' });
+    const data = shot('1');
+    const paths = writeScreenshotSet(root, 'en-US', 'IPHONE_67', [{ name: '01.jpg', data, imageId: 'img-1', fileName: 'home.png', fileSize: 99 }]);
     expect(paths).toEqual([join(root, 'screenshots', 'en-US', 'IPHONE_67', '01.jpg')]);
-    expect(readLocalScreenshots(root).map((s) => s.images.map((i) => i.name))).toEqual([['01.jpg']]);
+    expect(readdirSync(join(root, 'screenshots', 'en-US')).sort()).toEqual(['IPHONE_67']);
+    expect(JSON.parse(readFileSync(join(root, 'screenshots', 'en-US', 'IPHONE_67', 'pulled.json'), 'utf8'))).toEqual({
+      images: [{ file: '01.jpg', sha256: sha256(data), imageId: 'img-1', fileName: 'home.png', fileSize: 99 }],
+    });
+    const [set] = readLocalScreenshots(root);
+    expect(set!.images.map((i) => [i.name, i.pulledFrom])).toEqual([['01.jpg', ['img-1']]]);
   });
 });

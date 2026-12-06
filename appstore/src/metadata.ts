@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import type { AppInfoFields, Categories, CategorySlot, ReviewDetailFields, VersionLocalizationFields } from './api';
 import { CONFIG_FILE } from './config';
@@ -204,6 +204,8 @@ export function writeMetadata(root: string, snap: MetadataSnapshot): string[] {
 
 export const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg']);
 export const GROUP_RE = /^[A-Z0-9_]+$/;
+/** Written by pull into each group folder: which live image each pulled file came from. */
+export const PULL_MANIFEST = 'pulled.json';
 
 export interface LocalImage {
   path: string;
@@ -211,6 +213,8 @@ export interface LocalImage {
   name: string;
   data: Buffer;
   sha256: string;
+  /** Live image ids that pull wrote these exact bytes for, from the group's pulled.json. */
+  pulledFrom: string[];
 }
 
 export interface LocalScreenshotSet {
@@ -219,15 +223,52 @@ export interface LocalScreenshotSet {
   images: LocalImage[];
 }
 
+export interface PulledEntry {
+  /** The file pull wrote. */
+  file: string;
+  /** sha256 of the bytes pull wrote: the file is the live image only while it still has these bytes. */
+  sha256: string;
+  imageId: string;
+  /** The live image's fileName and fileSize, for reference. */
+  fileName: string;
+  fileSize: number;
+}
+
 export function sha256(data: Buffer): string {
   return createHash('sha256').update(data).digest('hex');
 }
 
 const byteOrder = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
+/** Parses a pulled.json; anything that is not exactly what pull writes is an error, never "no manifest". */
+export function readPullManifest(path: string): PulledEntry[] {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (err) {
+    throw new AscCliError(`${path}: not valid JSON (${(err as Error).message}); delete it or re-run pull --screenshots`);
+  }
+  const images = (doc as { images?: unknown } | null)?.images;
+  if (!Array.isArray(images)) throw new AscCliError(`${path}: expected {"images": [...]}; delete it or re-run pull --screenshots`);
+  return images.map((e: unknown, i) => {
+    const x = (e ?? {}) as Record<string, unknown>;
+    const ok =
+      typeof x.file === 'string' &&
+      typeof x.sha256 === 'string' &&
+      /^[0-9a-f]{64}$/.test(x.sha256) &&
+      typeof x.imageId === 'string' &&
+      x.imageId !== '' &&
+      typeof x.fileName === 'string' &&
+      typeof x.fileSize === 'number';
+    if (!ok) throw new AscCliError(`${path}: images[${i}] is not {file, sha256, imageId, fileName, fileSize}; delete it or re-run pull --screenshots`);
+    return { file: x.file, sha256: x.sha256, imageId: x.imageId, fileName: x.fileName, fileSize: x.fileSize } as PulledEntry;
+  });
+}
+
 /**
  * screenshots/<locale>/<PLACEMENT_GROUP>/<files>, in filename order (plain byte order: zero-pad numbers).
  * A group folder that is absent leaves that group's live screenshots alone; an empty one is an error.
+ * A pulled.json in a group folder maps files pull wrote, by their bytes, to the live images they came from.
  */
 export function readLocalScreenshots(root: string): LocalScreenshotSet[] {
   const base = join(root, SCREENSHOTS_DIR);
@@ -248,7 +289,9 @@ export function readLocalScreenshots(root: string): LocalScreenshotSet[] {
         unknown.push(`${SCREENSHOTS_DIR}/${locale}/${group}`);
         continue;
       }
-      const files = readdirSync(dir).filter((f) => !f.startsWith('.')).sort(byteOrder);
+      const entries = readdirSync(dir).filter((f) => !f.startsWith('.'));
+      const hasManifest = entries.includes(PULL_MANIFEST) && isFile(join(dir, PULL_MANIFEST));
+      const files = entries.filter((f) => !(hasManifest && f === PULL_MANIFEST)).sort(byteOrder);
       const bad = files.filter((f) => !IMAGE_EXTS.has(extname(f).toLowerCase()) || !isFile(join(dir, f)));
       if (bad.length) {
         unknown.push(...bad.map((f) => `${SCREENSHOTS_DIR}/${locale}/${group}/${f}`));
@@ -257,13 +300,18 @@ export function readLocalScreenshots(root: string): LocalScreenshotSet[] {
       if (files.length === 0) {
         throw new AscCliError(`${dir}: empty; delete the folder to leave ${group} alone (a group cannot be emptied)`);
       }
+      const pulled = new Map<string, string[]>();
+      for (const e of hasManifest ? readPullManifest(join(dir, PULL_MANIFEST)) : []) {
+        pulled.set(e.sha256, [...(pulled.get(e.sha256) ?? []), e.imageId]);
+      }
       sets.push({
         locale,
         group,
         images: files.map((name) => {
           const path = join(dir, name);
           const data = readFileSync(path);
-          return { path, name, data, sha256: sha256(data) };
+          const hash = sha256(data);
+          return { path, name, data, sha256: hash, pulledFrom: pulled.get(hash) ?? [] };
         }),
       });
     }
@@ -276,14 +324,29 @@ export function readLocalScreenshots(root: string): LocalScreenshotSet[] {
   return sets;
 }
 
-/** Replaces one group's images under screenshots/<locale>/<group>/ with `images` (name -> bytes). */
-export function writeScreenshotSet(root: string, locale: string, group: string, images: { name: string; data: Buffer }[]): string[] {
+export interface PulledImage {
+  name: string;
+  data: Buffer;
+  imageId: string;
+  fileName: string;
+  fileSize: number;
+}
+
+/**
+ * Replaces one group's folder with `images` and their pulled.json. Written into a hidden sibling folder
+ * first and swapped in, so an interrupted pull never leaves a group with images but no manifest.
+ */
+export function writeScreenshotSet(root: string, locale: string, group: string, images: PulledImage[]): string[] {
   const dir = join(root, SCREENSHOTS_DIR, locale, group);
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  return images.map(({ name, data }) => {
-    const path = join(dir, name);
-    writeFileSync(path, data);
-    return path;
+  const staging = join(root, SCREENSHOTS_DIR, locale, `.${group}.pulling`);
+  rmSync(staging, { recursive: true, force: true });
+  mkdirSync(staging, { recursive: true });
+  const manifest: PulledEntry[] = images.map(({ name, data, imageId, fileName, fileSize }) => {
+    writeFileSync(join(staging, name), data);
+    return { file: name, sha256: sha256(data), imageId, fileName, fileSize };
   });
+  writeFileSync(join(staging, PULL_MANIFEST), `${JSON.stringify({ images: manifest }, null, 2)}\n`);
+  rmSync(dir, { recursive: true, force: true });
+  renameSync(staging, dir);
+  return images.map(({ name }) => join(dir, name));
 }

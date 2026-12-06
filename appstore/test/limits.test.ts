@@ -9,7 +9,7 @@ import { jpeg, png } from './helpers/images';
 const EMOJI = '\u{1F600}';
 
 function img(name: string, data: Buffer): LocalImage {
-  return { path: `screenshots/en-US/G/${name}`, name, data, sha256: sha256(data) };
+  return { path: `screenshots/en-US/G/${name}`, name, data, sha256: sha256(data), pulledFrom: [] };
 }
 const iphoneJpeg = (name = '01.jpg', minBytes = 0) => img(name, jpeg({ width: 1290, height: 2796, tag: name, minBytes }));
 

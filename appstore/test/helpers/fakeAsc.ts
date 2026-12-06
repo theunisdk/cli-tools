@@ -20,6 +20,8 @@ import type {
   VersionLocalization,
   VersionLocalizationFields,
 } from '../../src/api';
+import { inspectImage } from '../../src/imageinfo';
+import { png } from './images';
 import { WRITE_METHODS } from '../../src/api';
 
 export type Method = keyof AscApi;
@@ -182,7 +184,15 @@ export class FakeAsc implements AscApi {
 
   private storeImage(img: Omit<StoredImage, 'id' | 'stateDetails' | 'width' | 'height' | 'templateUrl'>): StoredImage {
     const id = this.id('img');
-    const stored: StoredImage = { ...img, id, stateDetails: [], width: 10, height: 20, templateUrl: `https://img.fake/${id}/{w}x{h}bb.{f}` };
+    const info = inspectImage(img.data);
+    const stored: StoredImage = {
+      ...img,
+      id,
+      stateDetails: [],
+      width: info?.width ?? 10,
+      height: info?.height ?? 20,
+      templateUrl: `https://img.fake/${id}/{w}x{h}bb.{f}`,
+    };
     this.images.set(id, stored);
     return stored;
   }
@@ -296,6 +306,9 @@ export class FakeAsc implements AscApi {
     const id = /https:\/\/img\.fake\/([^/]+)\//.exec(url)?.[1];
     const img = id ? this.images.get(id) : undefined;
     if (!img) throw new Error(`fake: download 404 for ${url}`);
+    // Like App Store Connect: a re-encoded PNG at the image's size, never the uploaded bytes.
+    const info = inspectImage(img.data);
+    if (info) return png({ width: info.width, height: info.height, shade: Number(img.id.replace(/\D/g, '')) % 200 });
     return Buffer.from(`rendition of ${img.fileName}`);
   }
 

@@ -3,7 +3,7 @@ import { AscCliError } from '../errors';
 import { assertNoProblems, checkScreenshotSet } from '../limits';
 import { type LocalImage, type LocalScreenshotSet, readLocalScreenshots } from '../metadata';
 import { type Change, type MutationOptions, type Outcome, runPlan } from '../plan';
-import { openApp, requireEditable, type Session, targetVersion } from '../session';
+import { EDITABLE_STATES, openApp, requireEditable, type Session, targetVersion } from '../session';
 
 /** Image states that mean processing finished and the image can be placed. Any other state is waited on. */
 const READY_IMAGE_STATES = new Set(['COMPLETE', 'PREPARE_FOR_SUBMISSION', 'READY_FOR_REVIEW', 'WAITING_FOR_REVIEW', 'IN_REVIEW', 'ACCEPTED', 'APPROVED']);
@@ -15,10 +15,12 @@ export function shaTag(img: LocalImage): string {
 }
 
 /**
- * A live image is the local file when its fileName and fileSize match and, if its referenceName carries
- * a sha256 tag (every image this CLI uploads), the tag matches too.
+ * A live image is the local file when pull wrote these exact bytes for it (the group's pulled.json), or
+ * when its fileName and fileSize match and, if its referenceName carries a sha256 tag (every image this
+ * CLI uploads), the tag matches too.
  */
 export function sameImage(live: LibraryImage, local: LocalImage): boolean {
+  if (local.pulledFrom.includes(live.id)) return true;
   if (live.fileName !== local.name || live.fileSize !== local.data.length) return false;
   const tag = /sha256:([0-9a-f]{16})/.exec(live.referenceName)?.[1];
   return tag === undefined || tag === local.sha256.slice(0, 16);
@@ -120,7 +122,7 @@ async function applySet(s: Session, p: SetPlan, libraryId: string, opts: Screens
  */
 export async function pushScreenshots(s: Session, root: string, opts: ScreenshotOptions): Promise<Outcome> {
   const sets = readLocalScreenshots(root);
-  if (sets.length === 0) throw new AscCliError(`no screenshots under ${root}/screenshots/<locale>/<PLACEMENT_GROUP>/`);
+  if (sets.length === 0) s.io.out(`note: no screenshot groups under ${root}/screenshots/: screenshots are not managed here`);
 
   await openApp(s);
   const refData = await s.api.getRefData();
@@ -138,9 +140,12 @@ export async function pushScreenshots(s: Session, root: string, opts: Screenshot
     'screenshots',
   );
 
-  const version = targetVersion(await s.api.listVersions(), opts.version, { allowLive: false });
-  requireEditable(version, 'push-screenshots');
-  const libraryId = await s.api.getAssetLibraryId();
+  const version = targetVersion(await s.api.listVersions(), opts.version, { allowLive: !opts.commit });
+  if (opts.commit) requireEditable(version, 'push-screenshots');
+  else if (!EDITABLE_STATES.has(version.state)) {
+    s.io.out(`note: version ${version.versionString} is ${version.state}, not editable: diff only, --commit would refuse it`);
+  }
+  const libraryId = opts.commit ? await s.api.getAssetLibraryId() : '';
 
   const plan = async () => {
     const locs = new Map((await s.api.listVersionLocalizations(version.id)).map((l) => [l.locale, l]));
@@ -148,21 +153,21 @@ export async function pushScreenshots(s: Session, root: string, opts: Screenshot
     if (missing.length) {
       throw new AscCliError(`version ${version.versionString} has no localization for ${missing.join(', ')}; add it with push-listing first`);
     }
+    const placementsByLocale = new Map<string, Placement[]>();
+    for (const loc of [...locs.values()].sort((a, b) => (a.locale < b.locale ? -1 : 1))) {
+      placementsByLocale.set(loc.locale, await s.api.listScreenshotPlacements(loc.id));
+    }
     const plans: SetPlan[] = [];
     let unchanged = 0;
-    const placementsByLoc = new Map<string, Placement[]>();
     for (const set of sets) {
-      const loc = locs.get(set.locale)!;
-      if (!placementsByLoc.has(loc.id)) placementsByLoc.set(loc.id, await s.api.listScreenshotPlacements(loc.id));
-      const live = placementsByLoc.get(loc.id)!.filter((p) => p.group === set.group);
-      const p = planSet(set, loc.id, live);
+      const live = placementsByLocale.get(set.locale)!.filter((p) => p.group === set.group);
+      const p = planSet(set, locs.get(set.locale)!.id, live);
       if (p) plans.push(p);
       else unchanged += set.images.length;
     }
     const managed = new Set(sets.map((x) => `${x.locale}/${x.group}`));
     const unmanaged = new Set<string>();
-    for (const [locId, placements] of placementsByLoc) {
-      const locale = [...locs.values()].find((l) => l.id === locId)!.locale;
+    for (const [locale, placements] of placementsByLocale) {
       for (const p of placements) if (!managed.has(`${locale}/${p.group}`)) unmanaged.add(`${locale}/${p.group}`);
     }
     return { plans, unchanged, unmanaged };

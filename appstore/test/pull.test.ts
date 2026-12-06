@@ -3,6 +3,7 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AppInfo, Version } from '../src/api';
 import { pull } from '../src/commands/pull';
+import { sha256 } from '../src/metadata';
 import { IPAD_GROUP, IPHONE_GROUP } from './helpers/fakeAsc';
 import { appRepo, EDIT_LOC, fakeWith, type Files, matchingFiles, REVIEW, runCli, session, standardSeed, tempDir, writeFiles } from './helpers/fixtures';
 
@@ -231,16 +232,25 @@ describe('pull --screenshots', () => {
     const s = session(fake);
     await pull(s, root, { screenshots: true });
     const shots = Object.fromEntries(Object.entries(readTree(root)).filter(([p]) => p.startsWith('screenshots/')));
+    const manifest = (group: string) => JSON.parse(shots[`screenshots/en-US/${group}/pulled.json`]!) as { images: unknown[] };
+    const ids = [...fake.images.keys()];
+    expect(manifest(IPHONE_GROUP.id).images).toEqual([
+      { file: '01-home.png', sha256: sha256(Buffer.from('rendition of home.png')), imageId: ids[0], fileName: 'home.png', fileSize: 8 },
+      { file: '02-about.png', sha256: sha256(Buffer.from('rendition of about.jpeg')), imageId: ids[2], fileName: 'about.jpeg', fileSize: 10 },
+    ]);
+    expect(manifest(IPAD_GROUP.id).images).toHaveLength(1);
     expect(shots).toEqual({
       [`screenshots/en-US/${IPAD_GROUP.id}/01-tablet.png`]: 'rendition of tablet.jpg',
+      [`screenshots/en-US/${IPAD_GROUP.id}/pulled.json`]: shots[`screenshots/en-US/${IPAD_GROUP.id}/pulled.json`],
       [`screenshots/en-US/${IPHONE_GROUP.id}/01-home.png`]: 'rendition of home.png',
       [`screenshots/en-US/${IPHONE_GROUP.id}/02-about.png`]: 'rendition of about.jpeg',
+      [`screenshots/en-US/${IPHONE_GROUP.id}/pulled.json`]: shots[`screenshots/en-US/${IPHONE_GROUP.id}/pulled.json`],
     });
     const urls = fake.callsTo('download').map((c) => c.args[0] as string);
     expect(urls).toHaveLength(3);
     for (const url of urls) expect(url).toMatch(/^https:\/\/img\.fake\/img-\d+\/10x20bb\.png$/);
     expect(s.cap.out).toContain(`screenshots/en-US/${IPHONE_GROUP.id}: 2 rendition(s)`);
-    expect(s.cap.err.at(-1)).toMatch(/^note: screenshots are re-encoded renditions/);
+    expect(s.cap.err.at(-1)).toMatch(/^note: screenshots are re-encoded renditions, not the uploaded files\. Each group's pulled\.json maps them/);
     expect(s.cap.out.at(-1)).toBe(
       `pulled 1 locale(s) of version 2.0.0 [PREPARE_FOR_SUBMISSION] (appInfo PREPARE_FOR_SUBMISSION), 3 screenshot(s) into ${root}`,
     );

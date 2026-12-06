@@ -23,12 +23,11 @@ function describeVersion(v: Version): string[] {
 export const OPEN_SUBMISSION_STATES = new Set(['READY_FOR_REVIEW', 'WAITING_FOR_REVIEW', 'IN_REVIEW', 'UNRESOLVED_ISSUES', 'CANCELING', 'COMPLETING']);
 
 export async function status(s: Session, opts: { limit: number }): Promise<void> {
-  const app = await openApp(s);
+  await openApp(s);
   const versions = (await s.api.listVersions()).slice(0, opts.limit);
   const submissions = await s.api.listReviewSubmissions();
   const { editable, live } = pickVersions(versions);
 
-  s.io.out(`${app.name} (${app.bundleId}, ascAppId ${app.id}, primary locale ${app.primaryLocale})`);
   s.io.out(`editable version: ${editable ? editable.versionString : 'none'}; live version: ${live ? live.versionString : 'none'}`);
   if (versions.length === 0) s.io.out('  (App Store Connect returned no iOS versions)');
   const byId = new Map(versions.map((v) => [v.id, v.versionString]));
