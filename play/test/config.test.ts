@@ -73,6 +73,66 @@ describe('findConfig / resolveContext: discovery', () => {
     expect(() => resolveContext({ dir: join(repo, 'storelink') }, '/')).toThrow(`is above the metadata dir ${root}`);
   });
 
+  it('--dir symlinked from outside the repo into the config folder is refused', () => {
+    const { root } = appRepo({}, { 'en-US/title.txt': 'T' });
+    const link = join(tempDir(), 'x');
+    symlinkSync(join(root, 'en-US'), link);
+    expect(() => resolveContext({ dir: link }, '/')).toThrow(`is inside the metadata dir ${root}`);
+    expect(() => resolveContext({ dir: link, package: PKG }, '/')).toThrow(`is inside the metadata dir ${root}`);
+  });
+
+  it('pull --dir symlinked from outside into store/play/en-US writes nothing', async () => {
+    const { root } = appRepo({}, { 'en-US/title.txt': 'T' });
+    const outside = tempDir();
+    symlinkSync(join(root, 'en-US'), join(outside, 'x'));
+    const fake = new FakePlay({ listings: [{ language: 'en-US', title: 'T', shortDescription: 'S', fullDescription: 'F' }] });
+    const cap = captureIO();
+    const code = await main(['pull', '--dir', 'x', '--package', PKG], { io: cap.io, cwd: outside, makeApi: () => fake });
+    expect(code).toBe(1);
+    expect(cap.err.join('\n')).toContain(`is inside the metadata dir ${root}`);
+    expect(fake.calls).toEqual([]);
+    expect(readdirSync(join(root, 'en-US'))).toEqual(['title.txt']);
+  });
+
+  it('--dir symlinked from outside to the repo root or store/play keeps the link\'s own paths', () => {
+    const { repo } = appRepo();
+    const outside = tempDir();
+    symlinkSync(repo, join(outside, 'repo'));
+    symlinkSync(join(repo, 'store', 'play'), join(outside, 'meta'));
+    const viaRepo = resolveContext({ dir: join(outside, 'repo') }, '/');
+    expect(viaRepo.metadataDir).toBe(join(outside, 'repo', 'store', 'play'));
+    expect(viaRepo.configPath).toBe(join(outside, 'repo', 'store', 'play', 'play.config.json'));
+    const viaMeta = resolveContext({ dir: join(outside, 'meta') }, '/');
+    expect(viaMeta.metadataDir).toBe(join(outside, 'meta'));
+    expect(viaMeta.configPath).toBe(join(outside, 'meta', 'play.config.json'));
+  });
+
+  it('--dir symlinked to a folder with no config above it names both paths when nothing is found', () => {
+    const target = tempDir();
+    const link = join(tempDir(), 'x');
+    symlinkSync(target, link);
+    expect(() => resolveContext({ dir: link }, '/')).toThrow(`no play.config.json found walking up from --dir ${link} (${target})`);
+  });
+
+  it('--dir inside the config folder with --package of another app does not suggest passing that dir', () => {
+    const { root } = appRepo({}, { 'en-US/title.txt': 'T' });
+    let message = '';
+    try {
+      resolveContext({ dir: join(root, 'en-US'), package: 'com.other' }, '/');
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain(`is inside the metadata dir ${root}, which is for ${PKG}: pass a separate folder for com.other`);
+    expect(message).not.toContain('pass that dir');
+  });
+
+  it('--dir inside the config folder with the config\'s own --package keeps the "pass that dir" hint', () => {
+    const { root } = appRepo({}, { 'en-US/title.txt': 'T' });
+    expect(() => resolveContext({ dir: join(root, 'en-US'), package: PKG }, '/')).toThrow(
+      `is inside the metadata dir ${root}: pass that dir or the app repo root`,
+    );
+  });
+
   it('--dir above the config folder is refused even when --package sets that config aside', () => {
     const { repo, root } = appRepo();
     expect(() => resolveContext({ dir: join(repo, 'store'), package: 'com.other' }, '/')).toThrow(

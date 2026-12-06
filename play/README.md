@@ -363,8 +363,8 @@ These checks run before any API call. Lengths count Unicode code points, as Play
 | Icon | exactly 512x512 |
 
 Every image, of any type, must be a readable PNG or JPEG. For a PNG of any colour type, the image
-data must inflate to the size its header needs and every row must have a valid filter, and a
-palette PNG needs its palette. Chunk CRCs are not checked. A JPEG is checked by its header only.
+data must inflate to the size its header needs and not much more (over 64 KiB extra is refused),
+every row must have a valid filter, and a palette PNG needs its palette. Chunk CRCs are not checked. A JPEG is checked by its header only.
 
 All problems are reported together in one error.
 

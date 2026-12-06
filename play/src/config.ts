@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { PlayCliError } from './errors';
-import { isDir, statIfExists } from './fsinfo';
+import { isDir, readFailure, statIfExists } from './fsinfo';
 
 export const CONFIG_FILE = 'play.config.json';
 
@@ -94,7 +94,7 @@ function contains(outer: string, inner: string): boolean {
 }
 
 /**
- * Settings come from the nearest play.config.json walking up from --dir (else the cwd). The metadata
+ * Settings come from the nearest play.config.json walking up from --dir, symlinks resolved (else the cwd). The metadata
  * dir is the config's own folder, unless --dir names a separate one; a --dir above or inside that
  * folder is refused. A config for another package than --package is set aside, and ad-hoc mode
  * always requires --version-code to promote.
@@ -116,15 +116,31 @@ export function resolveContext(flags: ContextFlags, cwd: string = process.cwd())
     }
   }
 
-  let configPath = findConfig(dir ?? cwd);
-  const ownsDir = (path: string) =>
-    dir === undefined || path === join(dir, CONFIG_FILE) || path === join(dir, 'store', 'play', CONFIG_FILE);
+  const ownCandidates = [CONFIG_FILE, join('store', 'play', CONFIG_FILE)];
+  let realDir: string | undefined;
+  if (dir !== undefined) {
+    try {
+      realDir = realpathSync.native(dir);
+    } catch (err) {
+      throw readFailure(dir, err);
+    }
+  }
+  let configPath = findConfig(realDir ?? cwd);
+  if (configPath && dir !== undefined) {
+    const own = ownCandidates.find((rel) => configPath === join(realDir!, rel));
+    if (own) configPath = join(dir, own);
+  }
+  const ownsDir = (path: string) => dir === undefined || ownCandidates.some((rel) => path === join(dir, rel));
   if (configPath && dir !== undefined && !ownsDir(configPath)) {
     const configDir = dirname(configPath);
     if (contains(configDir, dir) || contains(dir, configDir)) {
+      const where = `--dir ${flags.dir} is ${contains(configDir, dir) ? 'inside' : 'above'} the metadata dir ${configDir}`;
+      const owner =
+        flags.package === undefined ? undefined : parseConfig(readFileSync(configPath, 'utf8'), configPath).packageName;
       throw new PlayCliError(
-        `--dir ${flags.dir} is ${contains(configDir, dir) ? 'inside' : 'above'} the metadata dir ${configDir}: ` +
-          'pass that dir or the app repo root, or a separate folder for a scratch copy',
+        owner !== undefined && owner !== flags.package
+          ? `${where}, which is for ${owner}: pass a separate folder for ${flags.package}`
+          : `${where}: pass that dir or the app repo root, or a separate folder for a scratch copy`,
       );
     }
   }
@@ -150,7 +166,10 @@ export function resolveContext(flags: ContextFlags, cwd: string = process.cwd())
   }
 
   if (flags.package === undefined) {
-    const where = dir !== undefined ? `walking up from --dir ${dir}` : `walking up from ${cwd}`;
+    const where =
+      dir === undefined
+        ? `walking up from ${cwd}`
+        : `walking up from --dir ${dir}${realDir !== dir ? ` (${realDir})` : ''}`;
     throw new PlayCliError(
       `no ${CONFIG_FILE} found ${where} (looked for ${CONFIG_FILE} and store/play/${CONFIG_FILE}); ` +
         'pass --package <id> --key <source> for ad-hoc mode',
