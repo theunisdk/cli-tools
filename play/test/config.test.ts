@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, symlinkSync } from 'node:fs';
+import { mkdirSync, readdirSync, realpathSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
@@ -77,8 +77,9 @@ describe('findConfig / resolveContext: discovery', () => {
     const { root } = appRepo({}, { 'en-US/title.txt': 'T' });
     const link = join(tempDir(), 'x');
     symlinkSync(join(root, 'en-US'), link);
-    expect(() => resolveContext({ dir: link }, '/')).toThrow(`is inside the metadata dir ${root}`);
-    expect(() => resolveContext({ dir: link, package: PKG }, '/')).toThrow(`is inside the metadata dir ${root}`);
+    const realRoot = realpathSync.native(root);
+    expect(() => resolveContext({ dir: link }, '/')).toThrow(`is inside the metadata dir ${realRoot}`);
+    expect(() => resolveContext({ dir: link, package: PKG }, '/')).toThrow(`is inside the metadata dir ${realRoot}`);
   });
 
   it('pull --dir symlinked from outside into store/play/en-US writes nothing', async () => {
@@ -89,7 +90,7 @@ describe('findConfig / resolveContext: discovery', () => {
     const cap = captureIO();
     const code = await main(['pull', '--dir', 'x', '--package', PKG], { io: cap.io, cwd: outside, makeApi: () => fake });
     expect(code).toBe(1);
-    expect(cap.err.join('\n')).toContain(`is inside the metadata dir ${root}`);
+    expect(cap.err.join('\n')).toContain(`is inside the metadata dir ${realpathSync.native(root)}`);
     expect(fake.calls).toEqual([]);
     expect(readdirSync(join(root, 'en-US'))).toEqual(['title.txt']);
   });
@@ -112,7 +113,7 @@ describe('findConfig / resolveContext: discovery', () => {
     const link = join(tempDir(), 'x');
     symlinkSync(target, link);
     expect(() => resolveContext({ dir: link }, '/')).toThrow(
-      `no play.config.json found walking up from --dir ${link} or its real path ${target}`,
+      `no play.config.json found walking up from --dir ${link} or its real path ${realpathSync.native(target)}`,
     );
   });
 
@@ -134,7 +135,9 @@ describe('findConfig / resolveContext: discovery', () => {
     const scratch = join(other, 'scratch');
     mkdirSync(scratch);
     symlinkSync(join(root, 'en-US'), join(scratch, 'x'));
-    expect(() => resolveContext({ dir: join(scratch, 'x') }, '/')).toThrow(`is inside the metadata dir ${root}`);
+    expect(() => resolveContext({ dir: join(scratch, 'x') }, '/')).toThrow(
+      `is inside the metadata dir ${realpathSync.native(root)}`,
+    );
   });
 
   it('a nesting refusal under a symlinked parent names the paths as given', () => {

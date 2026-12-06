@@ -135,7 +135,7 @@ describe('inspectImage returns undefined for a corrupt PNG of any colour type', 
     }
   }
 
-  it('after a transparent pixel, later rows of any content leave the result unchanged', () => {
+  it('a noisy last row after a transparent pixel still reads as alpha', () => {
     for (const interlace of [false, true]) {
       const opts = { width: 13, height: 9, colorType: 6 as const, bitDepth: 8 as const, interlace, transparentPixel: true };
       const stride = 13 * 4;
