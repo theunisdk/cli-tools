@@ -472,7 +472,7 @@ describe('submit: resubmit after App Review rejects the version', () => {
 
       const RESOLVED_UNREAD = 'resolved: true was accepted for it-1, but its result was not read';
       const ACCEPTED = 'resolved: true was accepted for it-1 (App Store Connect reports it READY_FOR_REVIEW); ';
-      const RESUBMITTED_UNREAD = `submitted: true was accepted for review submission sub-r, but its result was not read; ${ACCEPTED}check \`appstore status\`: WAITING_FOR_REVIEW means it was resubmitted`;
+      const RESUBMITTED_UNREAD = `submitted: true was accepted for review submission sub-r, but its result was not read; ${ACCEPTED}check \`appstore status\`: WAITING_FOR_REVIEW or IN_REVIEW means it was resubmitted; UNRESOLVED_ISSUES means re-run \`appstore submit --commit\``;
       const MAYBE_RESUBMITTED = 'review submission sub-r may or may not have been resubmitted; check `appstore status` before re-running';
 
       it.each([

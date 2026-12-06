@@ -156,7 +156,8 @@ function resubmitChanges(s: Session, subId: string, toResolve: ReviewSubmissionI
         const state = {
           applied:
             `submitted: true was accepted for review submission ${subId}, but its result was not read; ${acceptedText()}` +
-            'check `appstore status`: WAITING_FOR_REVIEW means it was resubmitted',
+            'check `appstore status`: WAITING_FOR_REVIEW or IN_REVIEW means it was resubmitted; ' +
+            'UNRESOLVED_ISSUES means re-run `appstore submit --commit`',
           'not applied': `${notResubmitted}; ${acceptedText()}${finish}`,
           unknown: `review submission ${subId} may or may not have been resubmitted; check \`appstore status\` before re-running; ${acceptedText()}${finish}`,
         }[writeOutcome(err)];
