@@ -1,0 +1,179 @@
+import type { LibraryImage, Placement, ScreenshotGroup } from '../api';
+import { AscCliError } from '../errors';
+import { assertNoProblems, checkScreenshotSet } from '../limits';
+import { type LocalImage, type LocalScreenshotSet, readLocalScreenshots } from '../metadata';
+import { type Change, type MutationOptions, type Outcome, runPlan } from '../plan';
+import { openApp, requireEditable, type Session, targetVersion, VERSIONS_READ } from '../session';
+
+/** Image states that mean processing finished and the image can be placed. Any other state is waited on. */
+const READY_IMAGE_STATES = new Set(['COMPLETE', 'PREPARE_FOR_SUBMISSION', 'READY_FOR_REVIEW', 'WAITING_FOR_REVIEW', 'IN_REVIEW', 'ACCEPTED', 'APPROVED']);
+const FAILED_IMAGE_STATES = new Set(['FAILED', 'REJECTED', 'ARCHIVED']);
+
+/** Tag kept in the image's referenceName so a later push can tell the exact bytes apart. */
+export function shaTag(img: LocalImage): string {
+  return `sha256:${img.sha256.slice(0, 16)}`;
+}
+
+/**
+ * A live image is the local file when its fileName and fileSize match and, if its referenceName carries
+ * a sha256 tag (every image this CLI uploads), the tag matches too.
+ */
+export function sameImage(live: LibraryImage, local: LocalImage): boolean {
+  if (live.fileName !== local.name || live.fileSize !== local.data.length) return false;
+  const tag = /sha256:([0-9a-f]{16})/.exec(live.referenceName)?.[1];
+  return tag === undefined || tag === local.sha256.slice(0, 16);
+}
+
+export interface SetPlan {
+  set: LocalScreenshotSet;
+  locId: string;
+  live: Placement[];
+  /** For each local image, the live placement it keeps, or undefined to upload it. */
+  keep: (Placement | undefined)[];
+  remove: Placement[];
+}
+
+/** A live placement worth keeping: neither it nor its image failed, so re-pushing the same file repairs it. */
+const healthy = (p: Placement) => p.state !== 'FAILED' && !FAILED_IMAGE_STATES.has(p.image.state);
+
+export function planSet(set: LocalScreenshotSet, locId: string, live: Placement[]): SetPlan | undefined {
+  const unused = [...live];
+  const keep = set.images.map((img) => {
+    const i = unused.findIndex((p) => healthy(p) && sameImage(p.image, img));
+    return i === -1 ? undefined : unused.splice(i, 1)[0];
+  });
+  const sameOrder = keep.length === live.length && keep.every((p, i) => p?.id === live[i]!.id);
+  if (sameOrder) return undefined;
+  return { set, locId, live, keep, remove: unused };
+}
+
+export function describeSetPlan(p: SetPlan): string {
+  const where = `${p.set.locale}/${p.set.group}`;
+  const uploads = p.set.images.filter((_, i) => !p.keep[i]).map((img) => img.name);
+  const parts: string[] = [];
+  if (uploads.length) parts.push(`upload ${uploads.length} (${uploads.join(', ')})`);
+  if (p.remove.length) parts.push(`remove ${p.remove.length} live (${p.remove.map((r) => r.image.fileName || r.image.id).join(', ')})`);
+  parts.push(`order ${p.set.images.length}: ${p.set.images.map((i) => i.name).join(', ')}`);
+  return `${where}: ${parts.join('; ')} (live now ${p.live.length})`;
+}
+
+export interface ScreenshotOptions extends MutationOptions {
+  version?: string;
+  sleep?: (ms: number) => Promise<void>;
+  /** How long to wait for an uploaded image to finish processing. */
+  timeoutMs?: number;
+  pollMs?: number;
+}
+
+async function waitForImage(s: Session, image: LibraryImage, opts: ScreenshotOptions, name: string): Promise<void> {
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const pollMs = opts.pollMs ?? 2000;
+  const deadline = opts.timeoutMs ?? 300_000;
+  let current = image;
+  for (let waited = 0; !READY_IMAGE_STATES.has(current.state); waited += pollMs) {
+    if (FAILED_IMAGE_STATES.has(current.state)) {
+      throw new AscCliError(
+        `${name}: App Store Connect could not process image ${image.id} (${current.state}): ${current.stateDetails.join('; ') || 'no details'}`,
+      );
+    }
+    if (waited >= deadline) {
+      throw new AscCliError(`${name}: image ${image.id} still ${current.state} after ${Math.round(deadline / 1000)}s`);
+    }
+    await sleep(pollMs);
+    current = await s.api.getImage(image.id);
+  }
+}
+
+/** Order: upload every new image, then delete removed placements, create new ones, order the group, re-read. */
+async function applySet(s: Session, p: SetPlan, libraryId: string, opts: ScreenshotOptions): Promise<void> {
+  const where = `${p.set.locale}/${p.set.group}`;
+  const imageIds: string[] = [];
+  for (const [i, img] of p.set.images.entries()) {
+    const kept = p.keep[i];
+    if (kept) {
+      imageIds.push(kept.image.id);
+      continue;
+    }
+    const uploaded = await s.api.uploadImage(libraryId, img.name, `${img.name} ${shaTag(img)}`, img.data);
+    await waitForImage(s, uploaded, opts, `${where}/${img.name}`);
+    imageIds.push(uploaded.id);
+    s.io.out(`  uploaded ${where}/${img.name} as image ${uploaded.id}`);
+  }
+  for (const r of p.remove) await s.api.deletePlacement(r.id);
+  const placementIds: string[] = [];
+  for (const [i, imageId] of imageIds.entries()) {
+    const kept = p.keep[i];
+    placementIds.push(kept ? kept.id : (await s.api.createScreenshotPlacement(p.locId, p.set.group, imageId)).id);
+  }
+  await s.api.orderPlacements(p.locId, p.set.group, placementIds);
+  const after = (await s.api.listScreenshotPlacements(p.locId)).filter((x) => x.group === p.set.group);
+  if (after.map((x) => x.id).join(',') !== placementIds.join(',')) {
+    throw new AscCliError(`${where}: after the push App Store Connect shows ${after.length} placement(s) in a different order than planned`);
+  }
+  const failed = after.filter((x) => x.state === 'FAILED');
+  if (failed.length) throw new AscCliError(`${where}: placement(s) FAILED: ${failed.map((x) => x.image.fileName || x.id).join(', ')}`);
+}
+
+/**
+ * Screenshots of the editable version, per locale and placement group, through the App Asset Library.
+ * Local checks against the asset library's specs run before anything is written.
+ */
+export async function pushScreenshots(s: Session, root: string, opts: ScreenshotOptions): Promise<Outcome> {
+  const sets = readLocalScreenshots(root);
+  if (sets.length === 0) throw new AscCliError(`no screenshots under ${root}/screenshots/<locale>/<PLACEMENT_GROUP>/`);
+
+  await openApp(s);
+  const refData = await s.api.getRefData();
+  const groupOf = (name: string): ScreenshotGroup => {
+    const g = refData.screenshotGroups.get(name);
+    if (!g) {
+      throw new AscCliError(
+        `unknown placement group ${name}; App Store screenshot groups are: ${[...refData.screenshotGroups.keys()].sort().join(', ')}`,
+      );
+    }
+    return g;
+  };
+  assertNoProblems(
+    sets.flatMap((set) => checkScreenshotSet(`${set.locale}/${set.group}`, groupOf(set.group), set.images)),
+    'screenshots',
+  );
+
+  const version = targetVersion(await s.api.listVersions(VERSIONS_READ), opts.version, { allowLive: false });
+  requireEditable(version, 'push-screenshots');
+  const libraryId = await s.api.getAssetLibraryId();
+
+  const plan = async () => {
+    const locs = new Map((await s.api.listVersionLocalizations(version.id)).map((l) => [l.locale, l]));
+    const missing = [...new Set(sets.map((x) => x.locale))].filter((l) => !locs.has(l));
+    if (missing.length) {
+      throw new AscCliError(`version ${version.versionString} has no localization for ${missing.join(', ')}; add it with push-listing first`);
+    }
+    const plans: SetPlan[] = [];
+    let unchanged = 0;
+    const placementsByLoc = new Map<string, Placement[]>();
+    for (const set of sets) {
+      const loc = locs.get(set.locale)!;
+      if (!placementsByLoc.has(loc.id)) placementsByLoc.set(loc.id, await s.api.listScreenshotPlacements(loc.id));
+      const live = placementsByLoc.get(loc.id)!.filter((p) => p.group === set.group);
+      const p = planSet(set, loc.id, live);
+      if (p) plans.push(p);
+      else unchanged += set.images.length;
+    }
+    const managed = new Set(sets.map((x) => `${x.locale}/${x.group}`));
+    const unmanaged = new Set<string>();
+    for (const [locId, placements] of placementsByLoc) {
+      const locale = [...locs.values()].find((l) => l.id === locId)!.locale;
+      for (const p of placements) if (!managed.has(`${locale}/${p.group}`)) unmanaged.add(`${locale}/${p.group}`);
+    }
+    return { plans, unchanged, unmanaged };
+  };
+
+  const first = await plan();
+  s.io.out(`version ${version.versionString} [${version.state}]: ${first.unchanged} screenshot(s) already match, skipped`);
+  for (const u of first.unmanaged) s.io.out(`note: live group ${u} has no local folder; left unchanged`);
+  const changes: Change[] = first.plans.map((p) => ({
+    describe: describeSetPlan(p),
+    apply: () => applySet(s, p, libraryId, opts),
+  }));
+  return runPlan(s.io, opts, changes, async () => (await plan()).plans.map(describeSetPlan));
+}

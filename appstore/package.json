@@ -1,0 +1,27 @@
+{
+  "name": "appstore-cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "App Store Connect API CLI: listing, release notes, screenshots, versions, review submission and release",
+  "type": "module",
+  "bin": {
+    "appstore": "dist/appstore.cjs"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/bin.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/appstore.cjs --banner:js='#!/usr/bin/env node'",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "commander": "^15.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
