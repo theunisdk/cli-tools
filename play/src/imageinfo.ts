@@ -18,56 +18,69 @@ function paeth(a: number, b: number, c: number): number {
   return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 
+/** Samples per pixel, and the bit depths the PNG spec allows, per colour type. */
+const PNG_CHANNELS: Partial<Record<number, number>> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+const PNG_DEPTHS: Partial<Record<number, number[]>> = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
+
+/** Adam7 passes as [x0, y0, xStep, yStep]. */
+const ADAM7 = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] as const;
+const NO_INTERLACE = [[0, 0, 1, 1]] as const;
+
 /**
- * Decodes the image data of a non-interlaced 8/16-bit gray+alpha or RGBA PNG; true if any alpha < max.
- * Undefined when the image data is corrupt.
+ * Unfilters every row of inflated PNG image data (each Adam7 pass as its own sub-image); true if any
+ * alpha sample is below max (gray+alpha / RGBA only). Undefined when the data is short or a filter byte is invalid.
  */
 function pngHasTransparentPixel(
-  idat: Buffer,
+  raw: Buffer,
   width: number,
   height: number,
-  colorType: number,
+  channels: number,
   bitDepth: number,
+  interlaced: boolean,
+  hasAlphaChannel: boolean,
 ): boolean | undefined {
-  const channels = colorType === 6 ? 4 : 2;
+  const bitsPerPixel = channels * bitDepth;
+  const bpp = Math.ceil(bitsPerPixel / 8);
+  const passes = (interlaced ? ADAM7 : NO_INTERLACE).map(([x0, y0, dx, dy]) => ({
+    w: width > x0 ? Math.ceil((width - x0) / dx) : 0,
+    h: height > y0 ? Math.ceil((height - y0) / dy) : 0,
+  }));
+  const strideOf = (w: number) => Math.ceil((w * bitsPerPixel) / 8);
+  const needed = passes.reduce((n, { w, h }) => (w && h ? n + h * (strideOf(w) + 1) : n), 0);
+  if (raw.length < needed) return undefined;
   const bytesPerSample = bitDepth / 8;
-  const bpp = channels * bytesPerSample;
-  const stride = width * bpp;
-  let raw: Buffer;
-  try {
-    raw = inflateSync(idat);
-  } catch {
-    return undefined;
-  }
-  if (raw.length < height * (stride + 1)) return undefined;
-  let prev = Buffer.alloc(stride);
-  for (let y = 0; y < height; y++) {
-    const start = y * (stride + 1);
-    const filter = raw[start]!;
-    const line = Buffer.from(raw.subarray(start + 1, start + 1 + stride));
-    for (let i = 0; i < stride; i++) {
-      const a = i >= bpp ? line[i - bpp]! : 0;
-      const b = prev[i]!;
-      const c = i >= bpp ? prev[i - bpp]! : 0;
-      const x = line[i]!;
-      switch (filter) {
-        case 0: break;
-        case 1: line[i] = (x + a) & 0xff; break;
-        case 2: line[i] = (x + b) & 0xff; break;
-        case 3: line[i] = (x + ((a + b) >> 1)) & 0xff; break;
-        case 4: line[i] = (x + paeth(a, b, c)) & 0xff; break;
-        default: return undefined;
+  let transparent = false;
+  let start = 0;
+  for (const { w, h } of passes) {
+    if (w === 0 || h === 0) continue;
+    const stride = strideOf(w);
+    let prev = Buffer.alloc(stride);
+    for (let y = 0; y < h; y++, start += stride + 1) {
+      const filter = raw[start]!;
+      if (filter > 4) return undefined;
+      const line = Buffer.from(raw.subarray(start + 1, start + 1 + stride));
+      for (let i = 0; i < stride && filter !== 0; i++) {
+        const a = i >= bpp ? line[i - bpp]! : 0;
+        const b = prev[i]!;
+        const c = i >= bpp ? prev[i - bpp]! : 0;
+        const x = line[i]!;
+        switch (filter) {
+          case 1: line[i] = (x + a) & 0xff; break;
+          case 2: line[i] = (x + b) & 0xff; break;
+          case 3: line[i] = (x + ((a + b) >> 1)) & 0xff; break;
+          case 4: line[i] = (x + paeth(a, b, c)) & 0xff; break;
+        }
       }
-    }
-    for (let px = 0; px < width; px++) {
-      const alphaOffset = px * bpp + (channels - 1) * bytesPerSample;
-      for (let k = 0; k < bytesPerSample; k++) {
-        if (line[alphaOffset + k] !== 0xff) return true;
+      for (let px = 0; hasAlphaChannel && !transparent && px < w; px++) {
+        const alphaOffset = px * bpp + (channels - 1) * bytesPerSample;
+        for (let k = 0; k < bytesPerSample; k++) {
+          if (line[alphaOffset + k] !== 0xff) transparent = true;
+        }
       }
+      prev = line;
     }
-    prev = line;
   }
-  return false;
+  return transparent;
 }
 
 function inspectPng(buf: Buffer): ImageInfo | undefined {
@@ -76,7 +89,10 @@ function inspectPng(buf: Buffer): ImageInfo | undefined {
   const height = buf.readUInt32BE(20);
   const bitDepth = buf[24]!;
   const colorType = buf[25]!;
-  const interlaced = buf[28] !== 0;
+  const interlace = buf[28]!;
+  const channels = PNG_CHANNELS[colorType];
+  if (width === 0 || height === 0 || !channels || !PNG_DEPTHS[colorType]!.includes(bitDepth)) return undefined;
+  if (buf[26] !== 0 || buf[27] !== 0 || interlace > 1) return undefined;
   let hasTrns = false;
   const idat: Buffer[] = [];
   let off = 8;
@@ -88,18 +104,17 @@ function inspectPng(buf: Buffer): ImageInfo | undefined {
     if (type === 'IEND') break;
     off += 12 + len;
   }
-  let hasAlpha = hasTrns;
-  if (!hasAlpha && (colorType === 4 || colorType === 6)) {
-    // Interlaced or unexpected depth: assume transparency rather than decode Adam7.
-    if (interlaced || (bitDepth !== 8 && bitDepth !== 16)) {
-      hasAlpha = true;
-    } else {
-      const transparent = pngHasTransparentPixel(Buffer.concat(idat), width, height, colorType, bitDepth);
-      if (transparent === undefined) return undefined;
-      hasAlpha = transparent;
-    }
+  if (idat.length === 0) return undefined;
+  let raw: Buffer;
+  try {
+    raw = inflateSync(Buffer.concat(idat));
+  } catch {
+    return undefined;
   }
-  return { format: 'png', width, height, hasAlpha };
+  const hasAlphaChannel = colorType === 4 || colorType === 6;
+  const transparent = pngHasTransparentPixel(raw, width, height, channels, bitDepth, interlace === 1, hasAlphaChannel);
+  if (transparent === undefined) return undefined;
+  return { format: 'png', width, height, hasAlpha: hasTrns || transparent };
 }
 
 function inspectJpeg(buf: Buffer): ImageInfo | undefined {
@@ -126,7 +141,10 @@ function inspectJpeg(buf: Buffer): ImageInfo | undefined {
   return undefined;
 }
 
-/** Reads format, size and alpha from a PNG or JPEG header; undefined for anything else or a truncated file. */
+/**
+ * Reads format, size and alpha from a PNG or JPEG; undefined for anything else, a truncated file, or a PNG
+ * whose image data does not fully decode.
+ */
 export function inspectImage(buf: Buffer): ImageInfo | undefined {
   if (buf.length >= 8 && buf.subarray(0, 8).equals(PNG_SIGNATURE)) return inspectPng(buf);
   if (buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) return inspectJpeg(buf);

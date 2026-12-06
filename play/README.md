@@ -361,6 +361,10 @@ These checks run before any API call. Lengths count Unicode code points, as Play
 | Feature graphic | exactly 1024x500, no transparent pixels |
 | Icon | exactly 512x512 |
 
+Every image, of any type, must be a readable PNG or JPEG. A PNG's image data is fully decoded,
+for every colour type, so a corrupt PNG fails here and not at Play's upload. A JPEG is checked by
+its header only.
+
 All problems are reported together in one error.
 
 ## Typical release flow
