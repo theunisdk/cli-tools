@@ -109,8 +109,9 @@ refuses to run without an explicit `--version-code`.
 More rules:
 
 - `--key` overrides the config's `key`.
-- A config path that cannot be checked (for example a `store/` folder you have no permission to
-  enter) is an error. It never counts as "no config", so it never falls back to ad-hoc mode.
+- A config path that cannot be checked is an error, in any folder on the walk up: for example a
+  `store/` folder, yours or not, that you have no permission to enter. It never counts as "no
+  config", so it never falls back to ad-hoc mode.
 - An empty `--dir`, `--package`, `--key` or `--version-code` is an error. It never counts as "not given".
 - `--changes-not-sent-for-review` can only switch the setting on. It cannot turn off a config `true`.
 - Global options work before or after the command: `play status --dir ../app` works.
@@ -361,9 +362,9 @@ These checks run before any API call. Lengths count Unicode code points, as Play
 | Feature graphic | exactly 1024x500, no transparent pixels |
 | Icon | exactly 512x512 |
 
-Every image, of any type, must be a readable PNG or JPEG. A PNG's image data is fully decoded,
-for every colour type, so a corrupt PNG fails here and not at Play's upload. A JPEG is checked by
-its header only.
+Every image, of any type, must be a readable PNG or JPEG. For a PNG of any colour type, the image
+data must inflate to the size its header needs and every row must have a valid filter, and a
+palette PNG needs its palette. Chunk CRCs are not checked. A JPEG is checked by its header only.
 
 All problems are reported together in one error.
 

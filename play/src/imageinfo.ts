@@ -26,38 +26,51 @@ const PNG_DEPTHS: Partial<Record<number, number[]>> = { 0: [1, 2, 4, 8, 16], 2: 
 const ADAM7 = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] as const;
 const NO_INTERLACE = [[0, 0, 1, 1]] as const;
 
-/**
- * Unfilters every row of inflated PNG image data (each Adam7 pass as its own sub-image); true if any
- * alpha sample is below max (gray+alpha / RGBA only). Undefined when the data is short or a filter byte is invalid.
- */
-function pngHasTransparentPixel(
-  raw: Buffer,
-  width: number,
-  height: number,
-  channels: number,
-  bitDepth: number,
-  interlaced: boolean,
-  hasAlphaChannel: boolean,
-): boolean | undefined {
-  const bitsPerPixel = channels * bitDepth;
-  const bpp = Math.ceil(bitsPerPixel / 8);
+/** Trailing bytes after the image data that are tolerated; anything past this is a corrupt or hostile file. */
+const INFLATE_SLACK = 64 * 1024;
+
+interface PngLayout {
+  /** Width and height of each sub-image: one, or the 7 Adam7 passes (empty ones have no bytes). */
+  passes: { w: number; h: number }[];
+  channels: number;
+  bitDepth: number;
+  /** Inflated bytes the image data must hold: every row's filter byte plus its pixels. */
+  needed: number;
+}
+
+function pngLayout(width: number, height: number, channels: number, bitDepth: number, interlaced: boolean): PngLayout {
   const passes = (interlaced ? ADAM7 : NO_INTERLACE).map(([x0, y0, dx, dy]) => ({
     w: width > x0 ? Math.ceil((width - x0) / dx) : 0,
     h: height > y0 ? Math.ceil((height - y0) / dy) : 0,
   }));
-  const strideOf = (w: number) => Math.ceil((w * bitsPerPixel) / 8);
-  const needed = passes.reduce((n, { w, h }) => (w && h ? n + h * (strideOf(w) + 1) : n), 0);
+  const needed = passes.reduce((n, { w, h }) => (w && h ? n + h * (strideOf(w, channels * bitDepth) + 1) : n), 0);
+  return { passes, channels, bitDepth, needed };
+}
+
+function strideOf(w: number, bitsPerPixel: number): number {
+  return Math.ceil((w * bitsPerPixel) / 8);
+}
+
+/**
+ * Walks every row of inflated PNG image data; undefined when the data is short or a filter byte is invalid.
+ * With `alpha` (gray+alpha / RGBA) the rows are unfiltered and the result is true if any alpha sample is
+ * below max; otherwise only the filter bytes are checked and the result is false.
+ */
+function walkPngRows(raw: Buffer, { passes, channels, bitDepth, needed }: PngLayout, alpha: boolean): boolean | undefined {
   if (raw.length < needed) return undefined;
+  const bitsPerPixel = channels * bitDepth;
+  const bpp = Math.ceil(bitsPerPixel / 8);
   const bytesPerSample = bitDepth / 8;
   let transparent = false;
   let start = 0;
   for (const { w, h } of passes) {
     if (w === 0 || h === 0) continue;
-    const stride = strideOf(w);
-    let prev = Buffer.alloc(stride);
+    const stride = strideOf(w, bitsPerPixel);
+    let prev = Buffer.alloc(alpha ? stride : 0);
     for (let y = 0; y < h; y++, start += stride + 1) {
       const filter = raw[start]!;
       if (filter > 4) return undefined;
+      if (!alpha) continue;
       const line = Buffer.from(raw.subarray(start + 1, start + 1 + stride));
       for (let i = 0; i < stride && filter !== 0; i++) {
         const a = i >= bpp ? line[i - bpp]! : 0;
@@ -71,7 +84,7 @@ function pngHasTransparentPixel(
           case 4: line[i] = (x + paeth(a, b, c)) & 0xff; break;
         }
       }
-      for (let px = 0; hasAlphaChannel && !transparent && px < w; px++) {
+      for (let px = 0; !transparent && px < w; px++) {
         const alphaOffset = px * bpp + (channels - 1) * bytesPerSample;
         for (let k = 0; k < bytesPerSample; k++) {
           if (line[alphaOffset + k] !== 0xff) transparent = true;
@@ -94,25 +107,27 @@ function inspectPng(buf: Buffer): ImageInfo | undefined {
   if (width === 0 || height === 0 || !channels || !PNG_DEPTHS[colorType]!.includes(bitDepth)) return undefined;
   if (buf[26] !== 0 || buf[27] !== 0 || interlace > 1) return undefined;
   let hasTrns = false;
+  let hasPlte = false;
   const idat: Buffer[] = [];
   let off = 8;
   while (off + 8 <= buf.length) {
     const len = buf.readUInt32BE(off);
     const type = buf.subarray(off + 4, off + 8).toString('latin1');
     if (type === 'tRNS') hasTrns = true;
+    if (type === 'PLTE') hasPlte = true;
     if (type === 'IDAT') idat.push(buf.subarray(off + 8, off + 8 + len));
     if (type === 'IEND') break;
     off += 12 + len;
   }
-  if (idat.length === 0) return undefined;
+  if (idat.length === 0 || (colorType === 3 && !hasPlte)) return undefined;
+  const layout = pngLayout(width, height, channels, bitDepth, interlace === 1);
   let raw: Buffer;
   try {
-    raw = inflateSync(Buffer.concat(idat));
+    raw = inflateSync(Buffer.concat(idat), { maxOutputLength: layout.needed + INFLATE_SLACK });
   } catch {
     return undefined;
   }
-  const hasAlphaChannel = colorType === 4 || colorType === 6;
-  const transparent = pngHasTransparentPixel(raw, width, height, channels, bitDepth, interlace === 1, hasAlphaChannel);
+  const transparent = walkPngRows(raw, layout, colorType === 4 || colorType === 6);
   if (transparent === undefined) return undefined;
   return { format: 'png', width, height, hasAlpha: hasTrns || transparent };
 }

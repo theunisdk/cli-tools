@@ -11,7 +11,7 @@ import {
   writeListing,
   writeText,
 } from '../src/metadata';
-import { chmodForTest, isRoot, metadataDir, tempDir } from './helpers/fixtures';
+import { chmodForTest, metadataDir, permissionsIgnored, tempDir } from './helpers/fixtures';
 import { jpeg, png, shot } from './helpers/images';
 
 describe('readText / writeText', () => {
@@ -137,7 +137,7 @@ describe('listLocales', () => {
     expect(readChangelog(root, 'en-US', '1005')?.text).toBe('notes');
   });
 
-  it.skipIf(isRoot)('a locale folder whose entries cannot be checked is an error, not an empty locale', () => {
+  it.skipIf(permissionsIgnored)('a locale folder whose entries cannot be checked is an error, not an empty locale', () => {
     const root = metadataDir({ 'en-US/title.txt': 'T', 'en-US/short_description.txt': 'S', 'en-US/full_description.txt': 'F' });
     chmodForTest(join(root, 'en-US'), 0o444);
     expect(() => listLocales(root)).toThrow(/en-US\/\w+\.txt: cannot read \(EACCES\)/);
@@ -157,13 +157,13 @@ describe('readText: absent vs failed', () => {
     expect(() => readText(join(root, 'title.txt'))).toThrow('broken symlink');
   });
 
-  it.skipIf(isRoot)('a file in a folder that cannot be searched is an error, not absent', () => {
+  it.skipIf(permissionsIgnored)('a file in a folder that cannot be searched is an error, not absent', () => {
     const root = metadataDir({ 'en-US/title.txt': 'T' });
     chmodForTest(join(root, 'en-US'), 0o444);
     expect(() => readText(join(root, 'en-US', 'title.txt'))).toThrow(/cannot read \(EACCES\)/);
   });
 
-  it.skipIf(isRoot)('an images folder that cannot be checked is an error, not "not managed"', () => {
+  it.skipIf(permissionsIgnored)('an images folder that cannot be checked is an error, not "not managed"', () => {
     const root = metadataDir({ 'en-US/images/icon.png': png({ width: 512, height: 512 }) });
     chmodForTest(join(root, 'en-US'), 0o444);
     expect(() => readLocalImages(root, 'en-US')).toThrow(/images: cannot read \(EACCES\)/);

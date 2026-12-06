@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { inspectImage } from '../src/imageinfo';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { crc32, jpeg, png, PNG_CHANNELS, withIdat, withoutIdat, type PngColorType, type PngOptions } from './helpers/images';
+import { crc32, jpeg, png, PNG_CHANNELS, withIdat, withoutChunk, withoutIdat, type PngColorType, type PngOptions } from './helpers/images';
 
 describe('test PNG encoder', () => {
   it('computes the standard CRC-32 check value', () => {
@@ -134,6 +134,19 @@ describe('inspectImage returns undefined for a corrupt PNG of any colour type', 
       });
     }
   }
+
+  it('a palette PNG with no PLTE chunk is unreadable', () => {
+    const good = png({ width: 4, height: 4, colorType: 3, bitDepth: 8 });
+    expect(inspectImage(good)).toBeDefined();
+    expect(inspectImage(withoutChunk(good, 'PLTE'))).toBeUndefined();
+  });
+
+  it('image data that inflates far past what the header needs is unreadable, without inflating it all', () => {
+    const header = png({ width: 4, height: 4 });
+    const needed = 4 * (4 * 3 + 1);
+    expect(inspectImage(withIdat(header, deflateSync(Buffer.alloc(needed + 1024))))).toBeDefined();
+    expect(inspectImage(withIdat(header, deflateSync(Buffer.alloc(needed + 16 * 1024 * 1024))))).toBeUndefined();
+  });
 
   it('a PNG with no IDAT chunk is unreadable, not opaque', () => {
     expect(inspectImage(withoutIdat(png({ width: 4, height: 4 })))).toBeUndefined();

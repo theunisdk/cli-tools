@@ -1,10 +1,10 @@
-import { mkdirSync, readdirSync } from 'node:fs';
+import { mkdirSync, readdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import { findConfig, parseConfig, requireMetadataDir, resolveContext } from '../src/config';
 import { FakePlay } from './helpers/fakePlay';
-import { appRepo, captureIO, chmodForTest, defaultConfig, isRoot, PKG, tempDir, writeFiles } from './helpers/fixtures';
+import { appRepo, captureIO, chmodForTest, defaultConfig, permissionsIgnored, PKG, tempDir, writeFiles } from './helpers/fixtures';
 
 const raw = (obj: Record<string, unknown>) => JSON.stringify(obj);
 
@@ -59,10 +59,25 @@ describe('findConfig / resolveContext: discovery', () => {
     expect(readdirSync(join(repo, 'store'))).toEqual(['play']);
   });
 
-  it.skipIf(isRoot)('a config that cannot be checked is an error, not a fallback to ad-hoc mode', () => {
+  it.skipIf(permissionsIgnored)('a config that cannot be checked is an error, not a fallback to ad-hoc mode', () => {
     const { repo } = appRepo();
     chmodForTest(join(repo, 'store'), 0o444);
-    expect(() => resolveContext({ package: PKG }, repo)).toThrow(/play\.config\.json: cannot read \(EACCES\)/);
+    expect(() => resolveContext({ package: PKG }, repo)).toThrow(
+      /play\.config\.json: cannot read \(EACCES\), looking for play\.config\.json walking up from /,
+    );
+  });
+
+  it('--dir naming the config folder\'s parent through a symlink is refused', () => {
+    const { repo, root } = appRepo();
+    symlinkSync(join(repo, 'store'), join(repo, 'storelink'));
+    expect(() => resolveContext({ dir: join(repo, 'storelink') }, '/')).toThrow(`is above the metadata dir ${root}`);
+  });
+
+  it('--dir above the config folder is refused even when --package sets that config aside', () => {
+    const { repo, root } = appRepo();
+    expect(() => resolveContext({ dir: join(repo, 'store'), package: 'com.other' }, '/')).toThrow(
+      `is above the metadata dir ${root}`,
+    );
   });
 
   it('--key overrides the config key', () => {

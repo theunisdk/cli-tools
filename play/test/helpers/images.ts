@@ -152,11 +152,13 @@ export function withIdat(buf: Buffer, payload: Buffer): Buffer {
   return Buffer.concat([buf.subarray(0, at), chunk('IDAT', payload), buf.subarray(at + 12 + len)]);
 }
 
-/** Drops a PNG's IDAT chunk. */
-export function withoutIdat(buf: Buffer): Buffer {
-  const at = buf.indexOf('IDAT') - 4;
+/** Drops a PNG's first chunk of `type`. */
+export function withoutChunk(buf: Buffer, type: string): Buffer {
+  const at = buf.indexOf(type) - 4;
   return Buffer.concat([buf.subarray(0, at), buf.subarray(at + 12 + buf.readUInt32BE(at))]);
 }
+
+export const withoutIdat = (buf: Buffer): Buffer => withoutChunk(buf, 'IDAT');
 
 export interface JpegOptions {
   width: number;
