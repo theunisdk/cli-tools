@@ -154,7 +154,9 @@ function resubmitChanges(s: Session, subId: string, toResolve: ReviewSubmissionI
         result = await s.api.submitReviewSubmission(subId);
       } catch (err) {
         const state = {
-          applied: `review submission ${subId} was resubmitted, but its result was not read; ${acceptedText()}check \`appstore status\` for its state`,
+          applied:
+            `submitted: true was accepted for review submission ${subId}, but its result was not read; ${acceptedText()}` +
+            'check `appstore status`: WAITING_FOR_REVIEW means it was resubmitted',
           'not applied': `${notResubmitted}; ${acceptedText()}${finish}`,
           unknown: `review submission ${subId} may or may not have been resubmitted; check \`appstore status\` before re-running; ${acceptedText()}${finish}`,
         }[writeOutcome(err)];

@@ -41,7 +41,7 @@ export function describeError(err: unknown): string {
 /** Whether a write took effect, as far as App Store Connect's answer to it shows. */
 export type WriteOutcome = 'applied' | 'not applied' | 'unknown';
 
-/** A write App Store Connect answered, whose result the CLI could not read or use. Otherwise a plain AscCliError. */
+/** A write App Store Connect answered, whose result the CLI could not read or use. Same name and message as an AscCliError. */
 export class AscUnreadResultError extends AscCliError {
   readonly #outcome: WriteOutcome;
 
