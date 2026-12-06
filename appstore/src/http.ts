@@ -137,8 +137,8 @@ export class AscHttp {
       return await read(res);
     } catch (err) {
       if ((err as Error).name !== 'TimeoutError') throw err;
-      const outcome = isWrite && res.ok ? '; the write went through, so re-run to see what is left' : '';
-      throw new AscCliError(`${what}: HTTP ${res.status}, but the response body did not arrive within ${this.timeout}${outcome}`);
+      const outcome = isWrite && res.ok ? '; the write went through, but its result was not read' : '';
+      throw new AscCliError(`${what}: HTTP ${res.status}, but the response body was not complete ${this.timeout} after the request was sent${outcome}`);
     }
   }
 
@@ -163,7 +163,7 @@ export class AscHttp {
       });
       const retryable = res.status === 429 || (method === 'GET' && RETRYABLE_GET_STATUS.has(res.status));
       if (retryable && attempt < this.maxRetries) {
-        await this.readBody(res, isWrite, what, (r) => r.text());
+        await res.body?.cancel();
         await this.deps.sleep(retryDelayMs(res, attempt));
         continue;
       }
@@ -230,14 +230,14 @@ export class AscHttp {
         body: new Uint8Array(chunk),
       });
       if (res.status === 429 && attempt < this.maxRetries) {
-        await this.readBody(res, true, what, (r) => r.text());
+        await res.body?.cancel();
         await this.deps.sleep(retryDelayMs(res, attempt));
         continue;
       }
       if (!res.ok) {
         throw new AscCliError(`upload part at offset ${op.offset} failed: HTTP ${res.status}`);
       }
-      await this.readBody(res, true, what, (r) => r.text());
+      await res.body?.cancel();
       return;
     }
   }

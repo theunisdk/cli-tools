@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { AscApiError, AscCliError } from '../src/errors';
-import { AscHttp, BASE_URL, type HttpOptions, type UploadOperation } from '../src/http';
+import { AscHttp, BASE_URL, type HttpDeps, type HttpOptions, type UploadOperation } from '../src/http';
 import type { ApiKey } from '../src/key';
 
 const key: ApiKey = { keyId: 'KEYID123', issuerId: 'issuer-uuid', privateKey: generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey };
@@ -370,31 +370,30 @@ describe('AscHttp token scope', () => {
 });
 
 describe('AscHttp timeouts', () => {
-  // A fake fetch that settles only through init.signal, as real fetch does: a stalled reply never
-  // arrives unless the signal fires, and a stalled body errors only when the signal fires.
-  const stalling = (stall: 'reply' | 'body', status = 200) =>
-    new AscHttp(key, { readOnly: false, timeoutMs: 50 }, {
-      fetch: (_input, init) => {
-        const signal = init?.signal;
-        if (!signal) return Promise.reject(new Error('fetch called without a signal'));
-        if (stall === 'reply') {
-          return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
-        }
-        const body = new ReadableStream<Uint8Array>({
-          start(c) {
-            c.enqueue(new TextEncoder().encode('{"da'));
-            signal.addEventListener('abort', () => c.error(signal.reason), { once: true });
-          },
-        });
-        return Promise.resolve(new Response(body, { status }));
+  // A body that errors only when the signal fires, as a stalled body does under real fetch.
+  const stalledBody = (signal: AbortSignal) =>
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('{"da'));
+        signal.addEventListener('abort', () => c.error(signal.reason), { once: true });
       },
-      sleep: async () => {},
-      now: () => 1_800_000_000_000,
+    });
+  const withFetch = (fetch: HttpDeps['fetch']) =>
+    new AscHttp(key, { readOnly: false, timeoutMs: 50 }, { fetch, sleep: async () => {}, now: () => 1_800_000_000_000 });
+  // A fake fetch that settles only through init.signal, as real fetch does.
+  const stalling = (stall: 'reply' | 'body', status = 200) =>
+    withFetch((_input, init) => {
+      const signal = init?.signal;
+      if (!signal) return Promise.reject(new Error('fetch called without a signal'));
+      if (stall === 'reply') {
+        return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      }
+      return Promise.resolve(new Response(stalledBody(signal), { status }));
     });
   const part: UploadOperation = { method: 'PUT', url: 'https://upload.example/part', offset: 3, length: 4, requestHeaders: [] };
   const data = Buffer.from('0123456789');
   const mayHaveApplied = '; it may or may not have been applied, so re-run to see what is left';
-  const applied = '; the write went through, so re-run to see what is left';
+  const bodyStalled = (status: number) => `HTTP ${status}, but the response body was not complete 0.05s after the request was sent`;
 
   it('a GET that stalls fails with a timeout, not a hang', async () => {
     await expect(stalling('reply').getOne('/v1/a')).rejects.toThrow('GET /v1/a: no response after 0.05s');
@@ -403,34 +402,41 @@ describe('AscHttp timeouts', () => {
     await expect(stalling('reply').write('PATCH', '/v1/a', {})).rejects.toThrow(`PATCH /v1/a: no response after 0.05s${mayHaveApplied}`);
   });
   it('a GET whose body stalls names the request', async () => {
-    await expect(stalling('body').getOne('/v1/a')).rejects.toThrow(
-      new AscCliError('GET /v1/a: HTTP 200, but the response body did not arrive within 0.05s'),
-    );
+    await expect(stalling('body').getOne('/v1/a')).rejects.toThrow(new AscCliError(`GET /v1/a: ${bodyStalled(200)}`));
   });
   it('a write whose body stalls after a 2xx says it went through', async () => {
     await expect(stalling('body').write('PATCH', '/v1/a', {})).rejects.toThrow(
-      new AscCliError(`PATCH /v1/a: HTTP 200, but the response body did not arrive within 0.05s${applied}`),
+      new AscCliError(`PATCH /v1/a: ${bodyStalled(200)}; the write went through, but its result was not read`),
     );
   });
   it('an error body that stalls still names the request and the status', async () => {
-    await expect(stalling('body', 409).write('PATCH', '/v1/a', {})).rejects.toThrow(
-      new AscCliError('PATCH /v1/a: HTTP 409, but the response body did not arrive within 0.05s'),
-    );
+    await expect(stalling('body', 409).write('PATCH', '/v1/a', {})).rejects.toThrow(new AscCliError(`PATCH /v1/a: ${bodyStalled(409)}`));
   });
-  it('a 429 body that stalls before the retry names the request', async () => {
-    await expect(stalling('body', 429).getOne('/v1/a')).rejects.toThrow(
-      new AscCliError('GET /v1/a: HTTP 429, but the response body did not arrive within 0.05s'),
+  it('a 429 whose body stalls is still retried', async () => {
+    let calls = 0;
+    const http = withFetch(async (_input, init) =>
+      ++calls === 1
+        ? new Response(stalledBody(init!.signal!), { status: 429 })
+        : new Response(JSON.stringify({ data: { type: 't', id: '1' } }), { status: 200 }),
     );
+    expect((await http.getOne('/v1/a')).data).toEqual({ type: 't', id: '1' });
+    expect(calls).toBe(2);
   });
   it('an upload part that stalls says its outcome is unknown', async () => {
     await expect(stalling('reply').upload(part, data)).rejects.toThrow(
       new AscCliError(`upload part at offset 3: no response after 0.05s${mayHaveApplied}`),
     );
   });
-  it('an upload part whose body stalls after a 2xx says it went through', async () => {
-    await expect(stalling('body').upload(part, data)).rejects.toThrow(
-      new AscCliError(`upload part at offset 3: HTTP 200, but the response body did not arrive within 0.05s${applied}`),
+  it('an upload part answered 2xx succeeds even when its body stalls', async () => {
+    await expect(stalling('body').upload(part, data)).resolves.toBeUndefined();
+  });
+  it('an upload part answered 429 whose body stalls is still retried', async () => {
+    let calls = 0;
+    const http = withFetch(async (_input, init) =>
+      ++calls === 1 ? new Response(stalledBody(init!.signal!), { status: 429 }) : new Response(null, { status: 200 }),
     );
+    await http.upload(part, data);
+    expect(calls).toBe(2);
   });
   it('a download that stalls names the URL', async () => {
     await expect(stalling('reply').download('https://cdn.example/a.png')).rejects.toThrow(
@@ -439,18 +445,19 @@ describe('AscHttp timeouts', () => {
   });
   it('a download whose body stalls names the URL', async () => {
     await expect(stalling('body').download('https://cdn.example/a.png')).rejects.toThrow(
-      new AscCliError('download of https://cdn.example/a.png: HTTP 200, but the response body did not arrive within 0.05s'),
+      new AscCliError(`download of https://cdn.example/a.png: ${bodyStalled(200)}`),
     );
   });
   it('an error that is not a timeout passes through unchanged', async () => {
     const boom = new TypeError('fetch failed');
-    const http = new AscHttp(key, { readOnly: false, timeoutMs: 50 }, {
-      fetch: async () => {
-        throw boom;
-      },
-      sleep: async () => {},
-      now: () => 1_800_000_000_000,
+    const http = withFetch(async () => {
+      throw boom;
     });
     expect(await rejection(http.getOne('/v1/a'))).toBe(boom);
+  });
+  it('a body error that is not a timeout passes through unchanged', async () => {
+    const terminated = new TypeError('terminated');
+    const http = withFetch(async () => new Response(new ReadableStream({ start: (c) => c.error(terminated) }), { status: 200 }));
+    expect(await rejection(http.getOne('/v1/a'))).toBe(terminated);
   });
 });
