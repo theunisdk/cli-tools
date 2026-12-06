@@ -116,7 +116,8 @@ function refuseNesting(flags: ContextFlags, dir: string, configPath: string): vo
  * Settings come from the nearest play.config.json walking up from --dir (else the cwd), or else from
  * --dir's real path. The metadata dir is the config's own folder, unless --dir names a separate one;
  * a --dir above or inside the folder of a config found on either walk is refused. A config for another
- * package than --package is set aside, and ad-hoc mode always requires --version-code to promote.
+ * package than --package is set aside, and the real-path config is tried next. Ad-hoc mode always
+ * requires --version-code to promote.
  */
 export function resolveContext(flags: ContextFlags, cwd: string = process.cwd()): ResolvedContext {
   for (const [name, value] of [
@@ -145,33 +146,30 @@ export function resolveContext(flags: ContextFlags, cwd: string = process.cwd())
   }
   const ownSpots = (base: string) => [join(base, CONFIG_FILE), join(base, 'store', 'play', CONFIG_FILE)];
   const ownsDir = (path: string) => dir === undefined || ownSpots(dir).includes(path);
-  let configPath = findConfig(dir ?? cwd);
+  const lexicalConfigPath = findConfig(dir ?? cwd);
+  let realConfigPath: string | undefined;
   if (dir !== undefined && realDir !== undefined) {
-    const realConfigPath = realDir === dir ? undefined : findConfig(realDir);
-    for (const found of [configPath, realConfigPath]) {
+    realConfigPath = realDir === dir ? undefined : findConfig(realDir);
+    for (const found of [lexicalConfigPath, realConfigPath]) {
       if (found && !ownsDir(found) && !ownSpots(realDir).includes(found)) refuseNesting(flags, dir, found);
     }
-    configPath ??= realConfigPath;
   }
 
   let ignoredConfig: string | undefined;
-  if (configPath && flags.package !== undefined) {
-    const found = parseConfig(readFileSync(configPath, 'utf8'), configPath);
-    if (found.packageName !== flags.package) {
+  for (const configPath of [lexicalConfigPath, realConfigPath]) {
+    if (!configPath || configPath === ignoredConfig) continue;
+    const config = parseConfig(readFileSync(configPath, 'utf8'), configPath);
+    if (flags.package !== undefined && config.packageName !== flags.package) {
       if (dir !== undefined && ownsDir(configPath)) {
         throw new PlayCliError(
-          `--package ${flags.package} does not match ${configPath} (packageName ${found.packageName})`,
+          `--package ${flags.package} does not match ${configPath} (packageName ${config.packageName})`,
         );
       }
-      ignoredConfig = configPath;
-      configPath = undefined;
+      ignoredConfig ??= configPath;
+      continue;
     }
-  }
-
-  if (configPath) {
-    const config = parseConfig(readFileSync(configPath, 'utf8'), configPath);
     if (flags.key !== undefined) config.key = flags.key;
-    return { config, configPath, metadataDir: ownsDir(configPath) ? dirname(configPath) : dir, ignoredConfig };
+    return { config, configPath, metadataDir: ownsDir(configPath) ? dirname(configPath) : dir };
   }
 
   if (flags.package === undefined) {

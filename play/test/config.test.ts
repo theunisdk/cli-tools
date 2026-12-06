@@ -41,12 +41,12 @@ describe('findConfig / resolveContext: discovery', () => {
 
   it('--dir above the config folder (store) is refused instead of becoming the metadata dir', () => {
     const { repo, root } = appRepo();
-    expect(() => resolveContext({ dir: join(repo, 'store') }, '/')).toThrow(`is above the metadata dir ${root}`);
+    expect(() => resolveContext({ dir: join(repo, 'store') }, '/')).toThrow(`is above the metadata dir ${root}:`);
   });
 
   it('--dir inside the config folder (store/play/en-US) is refused', () => {
     const { root } = appRepo({}, { 'en-US/title.txt': 'T' });
-    expect(() => resolveContext({ dir: join(root, 'en-US') }, '/')).toThrow(`is inside the metadata dir ${root}`);
+    expect(() => resolveContext({ dir: join(root, 'en-US') }, '/')).toThrow(`is inside the metadata dir ${root}:`);
   });
 
   it('pull --dir store writes nothing next to store/play', async () => {
@@ -70,7 +70,7 @@ describe('findConfig / resolveContext: discovery', () => {
   it('--dir naming the config folder\'s parent through a symlink is refused', () => {
     const { repo, root } = appRepo();
     symlinkSync(join(repo, 'store'), join(repo, 'storelink'));
-    expect(() => resolveContext({ dir: join(repo, 'storelink') }, '/')).toThrow(`is above the metadata dir ${root}`);
+    expect(() => resolveContext({ dir: join(repo, 'storelink') }, '/')).toThrow(`is above the metadata dir ${root}:`);
   });
 
   it('--dir symlinked from outside the repo into the config folder is refused', () => {
@@ -78,8 +78,8 @@ describe('findConfig / resolveContext: discovery', () => {
     const link = join(tempDir(), 'x');
     symlinkSync(join(root, 'en-US'), link);
     const realRoot = realpathSync.native(root);
-    expect(() => resolveContext({ dir: link }, '/')).toThrow(`is inside the metadata dir ${realRoot}`);
-    expect(() => resolveContext({ dir: link, package: PKG }, '/')).toThrow(`is inside the metadata dir ${realRoot}`);
+    expect(() => resolveContext({ dir: link }, '/')).toThrow(`is inside the metadata dir ${realRoot}:`);
+    expect(() => resolveContext({ dir: link, package: PKG }, '/')).toThrow(`is inside the metadata dir ${realRoot}:`);
   });
 
   it('pull --dir symlinked from outside into store/play/en-US writes nothing', async () => {
@@ -90,7 +90,7 @@ describe('findConfig / resolveContext: discovery', () => {
     const cap = captureIO();
     const code = await main(['pull', '--dir', 'x', '--package', PKG], { io: cap.io, cwd: outside, makeApi: () => fake });
     expect(code).toBe(1);
-    expect(cap.err.join('\n')).toContain(`is inside the metadata dir ${realpathSync.native(root)}`);
+    expect(cap.err.join('\n')).toContain(`is inside the metadata dir ${realpathSync.native(root)}:`);
     expect(fake.calls).toEqual([]);
     expect(readdirSync(join(root, 'en-US'))).toEqual(['title.txt']);
   });
@@ -136,7 +136,7 @@ describe('findConfig / resolveContext: discovery', () => {
     mkdirSync(scratch);
     symlinkSync(join(root, 'en-US'), join(scratch, 'x'));
     expect(() => resolveContext({ dir: join(scratch, 'x') }, '/')).toThrow(
-      `is inside the metadata dir ${realpathSync.native(root)}`,
+      `is inside the metadata dir ${realpathSync.native(root)}:`,
     );
   });
 
@@ -146,6 +146,72 @@ describe('findConfig / resolveContext: discovery', () => {
     symlinkSync(repo, link);
     expect(() => resolveContext({ dir: join(link, 'store') }, '/')).toThrow(
       `is above the metadata dir ${join(link, 'store', 'play')}:`,
+    );
+  });
+
+  it('--dir symlinked from another app repo uses the real path\'s config when --package sets the other aside', async () => {
+    const { repo: mine, root } = appRepo({ promoteRequiresVersionCode: true, key: 'env:MINE' });
+    const scratch = join(mine, 'scratch');
+    mkdirSync(scratch);
+    const { repo: other } = appRepo({ packageName: 'com.other' });
+    const link = join(other, 'link');
+    symlinkSync(scratch, link);
+    const ctx = resolveContext({ dir: link, package: PKG }, '/');
+    expect(ctx.configPath).toBe(realpathSync.native(join(root, 'play.config.json')));
+    expect(ctx.metadataDir).toBe(link);
+    expect(ctx.config.key).toBe('env:MINE');
+    expect(ctx.config.promoteRequiresVersionCode).toBe(true);
+    expect(ctx.ignoredConfig).toBeUndefined();
+    const cap = captureIO();
+    const code = await main(['--dir', link, '--package', PKG, 'status'], { io: cap.io, cwd: '/', makeApi: () => new FakePlay() });
+    expect(code).toBe(0);
+    expect(cap.err.join('\n')).not.toContain('not used');
+  });
+
+  it('--dir symlinked from another app repo falls to ad-hoc mode when the real path\'s config is for another package too', async () => {
+    const { repo: mine } = appRepo();
+    const scratch = join(mine, 'scratch');
+    mkdirSync(scratch);
+    const { repo: other, root: otherRoot } = appRepo({ packageName: 'com.other' });
+    const link = join(other, 'link');
+    symlinkSync(scratch, link);
+    const ctx = resolveContext({ dir: link, package: 'com.third' }, '/');
+    expect(ctx.configPath).toBeUndefined();
+    expect(ctx.metadataDir).toBe(link);
+    expect(ctx.config.packageName).toBe('com.third');
+    expect(ctx.config.promoteRequiresVersionCode).toBe(true);
+    expect(ctx.ignoredConfig).toBe(join(otherRoot, 'play.config.json'));
+    const cap = captureIO();
+    const code = await main(['--dir', link, '--package', 'com.third', '--key', 'env:K', 'status'], {
+      io: cap.io,
+      cwd: '/',
+      makeApi: () => new FakePlay(),
+    });
+    expect(code).toBe(0);
+    expect(cap.err.join('\n')).toContain(`note: ${join(otherRoot, 'play.config.json')} is for another package; not used`);
+  });
+
+  it('--dir symlinked from another app repo to a folder with no config above it falls to ad-hoc mode', () => {
+    const { repo: other, root: otherRoot } = appRepo({ packageName: 'com.other' });
+    const link = join(other, 'link');
+    symlinkSync(tempDir(), link);
+    const ctx = resolveContext({ dir: link, package: PKG }, '/');
+    expect(ctx.configPath).toBeUndefined();
+    expect(ctx.metadataDir).toBe(link);
+    expect(ctx.config.packageName).toBe(PKG);
+    expect(ctx.ignoredConfig).toBe(join(otherRoot, 'play.config.json'));
+  });
+
+  it('--dir symlinked from another app repo to a real path with an unreadable config is an error, not ad-hoc mode', () => {
+    const { repo: mine, root } = appRepo();
+    writeFiles(root, { 'play.config.json': '{' });
+    const scratch = join(mine, 'scratch');
+    mkdirSync(scratch);
+    const { repo: other } = appRepo({ packageName: 'com.other' });
+    const link = join(other, 'link');
+    symlinkSync(scratch, link);
+    expect(() => resolveContext({ dir: link, package: PKG }, '/')).toThrow(
+      `${realpathSync.native(join(root, 'play.config.json'))}: invalid JSON`,
     );
   });
 
@@ -179,7 +245,7 @@ describe('findConfig / resolveContext: discovery', () => {
   it('--dir above the config folder is refused even when --package sets that config aside', () => {
     const { repo, root } = appRepo();
     expect(() => resolveContext({ dir: join(repo, 'store'), package: 'com.other' }, '/')).toThrow(
-      `is above the metadata dir ${root}`,
+      `is above the metadata dir ${root},`,
     );
   });
 
