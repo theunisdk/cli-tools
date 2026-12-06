@@ -2,7 +2,7 @@ import type { Release } from '../api';
 import type { MutationOptions, MutationOutcome, Session } from '../edit';
 import { runMutation } from '../edit';
 import { PlayCliError } from '../errors';
-import { describeRelease, findTrack, replaceRelease } from '../releases';
+import { describeRelease, findTrack, replaceRelease, sameVersionCodes } from '../releases';
 
 export type RolloutAction = { kind: 'raise'; fraction: number } | { kind: 'halt' } | { kind: 'complete' };
 
@@ -42,7 +42,7 @@ export async function rollout(
     const others = action.kind === 'complete' ? releases.filter((r) => r === current || r.status !== 'completed') : releases;
     const after = await s.api.updateTrack(editId, { track: trackName, releases: replaceRelease(others, current, next) });
     const codes = (next.versionCodes ?? []).join(',');
-    const landed = (after.releases ?? []).find((r) => (r.versionCodes ?? []).join(',') === codes);
+    const landed = (after.releases ?? []).find((r) => sameVersionCodes(r, next));
     if (landed?.status !== next.status) {
       throw new PlayCliError(
         `Play's ${trackName} track after the update does not hold versionCodes ${codes} as ${next.status} ` +

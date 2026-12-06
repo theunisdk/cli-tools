@@ -1,10 +1,10 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import { findConfig, parseConfig, requireMetadataDir, resolveContext } from '../src/config';
 import { FakePlay } from './helpers/fakePlay';
-import { appRepo, captureIO, defaultConfig, PKG, tempDir, writeFiles } from './helpers/fixtures';
+import { appRepo, captureIO, chmodForTest, defaultConfig, permissionsIgnored, PKG, tempDir, writeFiles } from './helpers/fixtures';
 
 const raw = (obj: Record<string, unknown>) => JSON.stringify(obj);
 
@@ -37,6 +37,47 @@ describe('findConfig / resolveContext: discovery', () => {
 
   it('--dir that is not a directory is an error', () => {
     expect(() => resolveContext({ dir: join(tempDir(), 'missing') }, '/')).toThrow('not a directory');
+  });
+
+  it('--dir above the config folder (store) is refused instead of becoming the metadata dir', () => {
+    const { repo, root } = appRepo();
+    expect(() => resolveContext({ dir: join(repo, 'store') }, '/')).toThrow(`is above the metadata dir ${root}`);
+  });
+
+  it('--dir inside the config folder (store/play/en-US) is refused', () => {
+    const { root } = appRepo({}, { 'en-US/title.txt': 'T' });
+    expect(() => resolveContext({ dir: join(root, 'en-US') }, '/')).toThrow(`is inside the metadata dir ${root}`);
+  });
+
+  it('pull --dir store writes nothing next to store/play', async () => {
+    const { repo } = appRepo();
+    const fake = new FakePlay({ listings: [{ language: 'en-US', title: 'T', shortDescription: 'S', fullDescription: 'F' }] });
+    const cap = captureIO();
+    const code = await main(['pull', '--dir', 'store'], { io: cap.io, cwd: repo, makeApi: () => fake });
+    expect(code).toBe(1);
+    expect(fake.calls).toEqual([]);
+    expect(readdirSync(join(repo, 'store'))).toEqual(['play']);
+  });
+
+  it.skipIf(permissionsIgnored)('a config that cannot be checked is an error, not a fallback to ad-hoc mode', () => {
+    const { repo } = appRepo();
+    chmodForTest(join(repo, 'store'), 0o444);
+    expect(() => resolveContext({ package: PKG }, repo)).toThrow(
+      /play\.config\.json: cannot read \(EACCES\), looking for play\.config\.json walking up from /,
+    );
+  });
+
+  it('--dir naming the config folder\'s parent through a symlink is refused', () => {
+    const { repo, root } = appRepo();
+    symlinkSync(join(repo, 'store'), join(repo, 'storelink'));
+    expect(() => resolveContext({ dir: join(repo, 'storelink') }, '/')).toThrow(`is above the metadata dir ${root}`);
+  });
+
+  it('--dir above the config folder is refused even when --package sets that config aside', () => {
+    const { repo, root } = appRepo();
+    expect(() => resolveContext({ dir: join(repo, 'store'), package: 'com.other' }, '/')).toThrow(
+      `is above the metadata dir ${root}`,
+    );
   });
 
   it('--key overrides the config key', () => {

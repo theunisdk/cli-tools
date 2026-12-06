@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LocalizedText, Release, Track } from './api';
 import { PlayCliError } from './errors';
@@ -23,8 +22,14 @@ export function findTrack(tracks: Track[], name: string): Track {
   return t;
 }
 
+/** Play does not promise to keep a release's versionCodes in the order they were sent. */
+export function sameVersionCodes(a: Release, b: Release): boolean {
+  const key = (r: Release) => [...(r.versionCodes ?? [])].sort().join(',');
+  return key(a) === key(b);
+}
+
 function sameRelease(a: Release, b: Release): boolean {
-  return (a.versionCodes ?? []).join(',') === (b.versionCodes ?? []).join(',') && a.status === b.status;
+  return sameVersionCodes(a, b) && a.status === b.status;
 }
 
 /** tracks.update replaces the whole release list, so every update sends the full list. */
@@ -62,7 +67,8 @@ export function precheckChangelogs(root: string, versionCode?: string): void {
   for (const locale of listLocales(root)) {
     for (const name of names) {
       const file = join(root, locale, 'changelogs', name);
-      if (existsSync(file)) problems.push(...checkReleaseNotes(locale, readText(file) ?? '', file));
+      const text = readText(file);
+      if (text !== undefined) problems.push(...checkReleaseNotes(locale, text, file));
     }
   }
   assertNoProblems(problems, 'release notes');

@@ -34,7 +34,7 @@ describe('ad-hoc mode cannot promote without --version-code', () => {
     const dir = metadataDir(notesFiles);
     const { code, cap } = await runCli(['--package', 'com.holodek', '--key', 'env:K', '--dir', dir, 'promote', '--commit'], api, '/');
     expect(code).toBe(1);
-    expect(cap.text()).toContain('ad-hoc mode (no play.config.json) requires --version-code');
+    expect(cap.text()).toContain('ad-hoc mode (no play.config.json applies) requires --version-code');
     expect(api.calls).toEqual([]);
   });
 

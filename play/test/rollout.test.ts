@@ -103,6 +103,27 @@ describe('rollout through the CLI', () => {
   });
 });
 
+/** A FakePlay whose updateTrack answers with every release's versionCodes in reverse order. */
+class ReorderingPlay extends FakePlay {
+  override async updateTrack(editId: string, track: Track): Promise<Track> {
+    const after = await super.updateTrack(editId, track);
+    return { ...after, releases: (after.releases ?? []).map((r) => ({ ...r, versionCodes: [...(r.versionCodes ?? [])].reverse() })) };
+  }
+}
+
+describe('rollout: Play reorders the versionCodes of a multi-code release', () => {
+  const multi: Release = { versionCodes: ['1005', '1006'], status: 'inProgress', userFraction: 0.1 };
+
+  it.each([
+    ['halt', { kind: 'halt' }],
+    ['raise', { kind: 'raise', fraction: 0.5 }],
+    ['complete', { kind: 'complete' }],
+  ] as const)('%s still verifies and commits', async (_name, action) => {
+    const fake = new ReorderingPlay({ tracks: [{ track: 'production', releases: [serving, multi] }] });
+    await expect(rollout(session(fake), 'production', action, { ...opts, commit: true })).resolves.toBe('committed');
+  });
+});
+
 describe('rollout: ambiguous', () => {
   it('several inProgress/halted releases is an error', async () => {
     const fake = fakeWith([rolling, { versionCodes: ['1006'], status: 'halted', userFraction: 0.01 }]);
