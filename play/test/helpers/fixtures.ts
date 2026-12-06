@@ -54,20 +54,42 @@ afterEach(() => {
 
 export const isRoot = process.getuid?.() === 0;
 
-/** True when chmod cannot provoke EACCES: root, CAP_DAC_OVERRIDE, or a filesystem that ignores modes. */
-export const permissionsIgnored = (() => {
+export interface ProbeFs {
+  chmodSync: (path: string, mode: number) => void;
+  readdirSync: (path: string) => unknown;
+}
+
+const MODES_REFUSED = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP']);
+
+/**
+ * True when chmod cannot provoke EACCES: root, CAP_DAC_OVERRIDE, or a filesystem that ignores or
+ * refuses modes. Only EACCES counts as denied; any other failure throws.
+ */
+export function probePermissionsIgnored(fs: ProbeFs = { chmodSync, readdirSync }): boolean {
   const dir = mkdtempSync(join(tmpdir(), 'play-cli-probe-'));
   try {
-    chmodSync(dir, 0);
-    readdirSync(dir);
-    return true;
-  } catch {
-    return false;
+    try {
+      fs.chmodSync(dir, 0);
+    } catch (err) {
+      if (MODES_REFUSED.has((err as NodeJS.ErrnoException).code ?? '')) return true;
+      throw err;
+    }
+    try {
+      fs.readdirSync(dir);
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EACCES') return false;
+      throw err;
+    }
   } finally {
-    chmodSync(dir, 0o700);
+    try {
+      fs.chmodSync(dir, 0o700);
+    } catch {}
     rmSync(dir, { recursive: true, force: true });
   }
-})();
+}
+
+export const permissionsIgnored = probePermissionsIgnored();
 
 /** chmods `path` for one test; the old mode is restored before the temp dirs are removed. */
 export function chmodForTest(path: string, mode: number): void {

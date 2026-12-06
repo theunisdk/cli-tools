@@ -135,6 +135,27 @@ describe('inspectImage returns undefined for a corrupt PNG of any colour type', 
     }
   }
 
+  it('a noisy last row after a transparent pixel still reads as alpha', () => {
+    for (const interlace of [false, true]) {
+      const opts = { width: 13, height: 9, colorType: 6 as const, bitDepth: 8 as const, interlace, transparentPixel: true };
+      const stride = 13 * 4;
+      const raw = Buffer.from(rawOf(opts));
+      // The last row's pixels become noise under filter 4; still alpha, still readable.
+      raw[raw.length - 1 - stride] = 4;
+      raw.fill(0x5a, raw.length - stride);
+      expect(inspectImage(idatOf(png(opts), raw))?.hasAlpha, `interlace ${interlace}`).toBe(true);
+    }
+  });
+
+  it('an opaque RGBA PNG is read to its last pixel: transparency there alone is found', () => {
+    for (const interlace of [false, true]) {
+      const opts = { width: 13, height: 9, colorType: 6 as const, bitDepth: 8 as const, interlace };
+      const raw = Buffer.from(rawOf(opts));
+      raw[raw.length - 1] = 0;
+      expect(inspectImage(idatOf(png(opts), raw))?.hasAlpha, `interlace ${interlace}`).toBe(true);
+    }
+  });
+
   it('a palette PNG with no PLTE chunk is unreadable', () => {
     const good = png({ width: 4, height: 4, colorType: 3, bitDepth: 8 });
     expect(inspectImage(good)).toBeDefined();

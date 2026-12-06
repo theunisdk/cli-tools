@@ -53,8 +53,8 @@ function strideOf(w: number, bitsPerPixel: number): number {
 
 /**
  * Walks every row of inflated PNG image data; undefined when the data is short or a filter byte is invalid.
- * With `alpha` (gray+alpha / RGBA) the rows are unfiltered and the result is true if any alpha sample is
- * below max; otherwise only the filter bytes are checked and the result is false.
+ * With `alpha` (gray+alpha / RGBA) rows are unfiltered until an alpha sample below max turns up, and the
+ * result says whether one did. Without `alpha` the result is false. Either way, every filter byte is checked.
  */
 function walkPngRows(raw: Buffer, { passes, channels, bitDepth, needed }: PngLayout, alpha: boolean): boolean | undefined {
   if (raw.length < needed) return undefined;
@@ -70,7 +70,7 @@ function walkPngRows(raw: Buffer, { passes, channels, bitDepth, needed }: PngLay
     for (let y = 0; y < h; y++, start += stride + 1) {
       const filter = raw[start]!;
       if (filter > 4) return undefined;
-      if (!alpha) continue;
+      if (!alpha || transparent) continue;
       const line = Buffer.from(raw.subarray(start + 1, start + 1 + stride));
       for (let i = 0; i < stride && filter !== 0; i++) {
         const a = i >= bpp ? line[i - bpp]! : 0;
