@@ -123,6 +123,7 @@ function resubmitChanges(s: Session, subId: string, toResolve: ReviewSubmissionI
   const notResubmitted = `review submission ${subId} was not resubmitted and should still be UNRESOLVED_ISSUES`;
   const ids = toResolve.map((i) => i.id);
   const accepted: string[] = [];
+  const refused = (err: unknown) => err instanceof AscApiError && err.status < 500;
   const acceptedText = () => (accepted.length ? `resolved: true was accepted for ${accepted.join(', ')}; ` : '');
   if (toResolve.length) {
     changes.push({
@@ -133,7 +134,7 @@ function resubmitChanges(s: Session, subId: string, toResolve: ReviewSubmissionI
           try {
             item = await s.api.resolveReviewSubmissionItem(id);
           } catch (err) {
-            const self = err instanceof AscApiError ? `${id} was not marked resolved` : `${id} may or may not have been marked resolved`;
+            const self = refused(err) ? `${id} was not marked resolved` : `${id} may or may not have been marked resolved`;
             throw new AscCliError(`${describeError(err)}\n  (${notResubmitted}; ${acceptedText()}${self}; ${finish})`);
           }
           accepted.push(`${id} (App Store Connect reports it ${item.state ?? 'in no state'})`);
@@ -150,7 +151,7 @@ function resubmitChanges(s: Session, subId: string, toResolve: ReviewSubmissionI
         result = await s.api.submitReviewSubmission(subId);
       } catch (err) {
         const state =
-          err instanceof AscApiError
+          refused(err)
             ? notResubmitted
             : `review submission ${subId} may or may not have been resubmitted; check \`appstore status\` before re-running`;
         throw new AscCliError(`${describeError(err)}\n  (${state}; ${acceptedText()}${finish})`);
@@ -195,7 +196,7 @@ export async function submit(s: Session, opts: SubmitOptions): Promise<Outcome> 
   if (submitted.some((x) => x.state !== 'UNRESOLVED_ISSUES')) {
     const advice = (x: ReviewSubmission) =>
       x.state === 'UNRESOLVED_ISSUES'
-        ? 'App Review found issues; re-run to resubmit it once the other submission is no longer open, or resubmit it in App Store Connect'
+        ? 'App Review found issues; resubmit it in App Store Connect, or, if it holds only the version being submitted, re-run once the other submission is no longer open'
         : x.state === 'WAITING_FOR_REVIEW' || x.state === 'IN_REVIEW'
           ? 'wait for the review, or cancel it in App Store Connect'
           : 'App Store Connect is still settling it; re-run in a few minutes';

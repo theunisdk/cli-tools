@@ -354,9 +354,9 @@ and the preflight above still runs.
 
 The run prints the state App Store Connect reports for each item after `resolved: true`. If a step
 fails under `--commit`, the error names the items App Store Connect accepted `resolved: true` for,
-and says whether the submission was resubmitted. A timeout may have applied: check `appstore
-status` first. Re-run `appstore submit --commit` to finish (an item no longer `REJECTED` is not
-marked again), or resubmit it from App Review in App Store Connect.
+and says whether the submission was resubmitted. A timeout or a 5xx may have applied: check
+`appstore status` first. Re-run `appstore submit --commit` to finish (an item no longer `REJECTED`
+is not marked again), or resubmit it from App Review in App Store Connect.
 
 ### `release`
 
