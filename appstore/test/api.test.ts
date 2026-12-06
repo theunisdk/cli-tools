@@ -329,6 +329,27 @@ describe('review submissions', () => {
     await expect(harness([noContent]).api.createReviewSubmission()).rejects.toThrow('POST /v1/reviewSubmissions returned no submission');
   });
 
+  it('resolveReviewSubmissionItem PATCHes resolved: true on the item (v4.6.1 ReviewSubmissionItemUpdateRequest)', async () => {
+    const item: Resource = { type: 'reviewSubmissionItems', id: 'it-1', attributes: { state: 'READY_FOR_REVIEW' } };
+    const { api, sent } = harness([doc({ data: item })]);
+    expect(await api.resolveReviewSubmissionItem('it-1')).toEqual({ id: 'it-1', state: 'READY_FOR_REVIEW', versionId: undefined });
+    expect(`${sent[0]!.method} ${sent[0]!.path}`).toBe('PATCH /v1/reviewSubmissionItems/it-1');
+    expect(sent[0]!.body).toEqual({ data: { type: 'reviewSubmissionItems', id: 'it-1', attributes: { resolved: true } } });
+  });
+
+  it('resolveReviewSubmissionItem with no body is an error', async () => {
+    await expect(harness([noContent]).api.resolveReviewSubmissionItem('it-1')).rejects.toThrow(
+      'PATCH /v1/reviewSubmissionItems/it-1 returned no item',
+    );
+  });
+
+  it('submitReviewSubmission PATCHes submitted: true on the submission', async () => {
+    const { api, sent } = harness([doc({ data: { type: 'reviewSubmissions', id: 'rs-1', attributes: { state: 'WAITING_FOR_REVIEW' } } })]);
+    expect((await api.submitReviewSubmission('rs-1')).state).toBe('WAITING_FOR_REVIEW');
+    expect(`${sent[0]!.method} ${sent[0]!.path}`).toBe('PATCH /v1/reviewSubmissions/rs-1');
+    expect(sent[0]!.body).toEqual({ data: { type: 'reviewSubmissions', id: 'rs-1', attributes: { submitted: true } } });
+  });
+
   it('a submission without state is an error', async () => {
     const r = submission({ appStoreVersionForReview: rel('appStoreVersions', null) });
     r.attributes = {};

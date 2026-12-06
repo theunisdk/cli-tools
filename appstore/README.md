@@ -13,7 +13,8 @@ TestFlight stays with EAS. `appstore` handles everything after that:
   marketing and support URLs, copyright, categories and App Review information.
 - `notes`: set What's New on the editable version.
 - `push-screenshots`: upload screenshots through the App Asset Library.
-- `submit`: submit the version for App Review, with its release type and phased release.
+- `submit`: submit the version for App Review, with its release type and phased release, or
+  resubmit it after App Review rejects it.
 - `release`: release a version that waits for a manual release, and pause, resume or complete a
   phased release.
 - `pull`: mirror the live listing into the metadata dir.
@@ -311,9 +312,8 @@ Preflight lists every problem in one error:
 - An empty app name, or no primary category.
 - Missing App Review contact details, or a required demo account without a user name or password.
 - A review submission already open: waiting for review or in review (wait, or cancel it in App
-  Store Connect), rejected with `UNRESOLVED_ISSUES` (answer App Review and resubmit in App Store
-  Connect; the CLI does not resubmit a rejected submission), or canceling or completing (re-run
-  in a few minutes).
+  Store Connect), or canceling or completing (re-run in a few minutes). A rejected submission
+  (`UNRESOLVED_ISSUES`) is resubmitted instead, as below.
 
 Then, in order:
 
@@ -322,6 +322,39 @@ Then, in order:
    removes an `INACTIVE` one).
 3. Create a review submission, or reuse the draft, and add the version to it.
 4. Submit it. The run checks that the submission is `WAITING_FOR_REVIEW`.
+
+#### Resubmitting after App Review rejects the version
+
+After a rejection the version is `REJECTED` (still editable) and its review submission is
+`UNRESOLVED_ISSUES`. Fix what App Review asked for (metadata with `push-listing`, a new build with
+`appstore version <v> --build <n> --commit`), answer App Review in App Store Connect if it asked
+a question, then run `submit` again. It reuses the `UNRESOLVED_ISSUES` submission rather than
+creating one. The release type and phased release change as on a first submission, then:
+
+1. Mark each `REJECTED` item resolved: `PATCH /v1/reviewSubmissionItems/{id}` with
+   `resolved: true`. Items already `READY_FOR_REVIEW` are left alone.
+2. Submit the same submission again: `PATCH /v1/reviewSubmissions/{id}` with `submitted: true`.
+   The run checks that it is `WAITING_FOR_REVIEW`.
+
+**Unverified.** Both request shapes match the App Store Connect API spec (v4.6.1), but the call
+order, whether `resolved: true` is required, and the item state after it have not been tried
+against a live rejected submission. Run the first real resubmit validate-only, read the plan, and
+check `appstore status` after `--commit`. Update this note once one has gone through.
+
+`submit` refuses, writing nothing, when it would have to guess:
+
+- the `UNRESOLVED_ISSUES` submission lists no items, holds an item for another version or a
+  non-version item (an in-app event, a custom product page), or holds an item in a state other
+  than `REJECTED` or `READY_FOR_REVIEW`;
+- more than one submission is `UNRESOLVED_ISSUES`, or a draft or another open submission sits
+  next to it.
+
+Answer and resubmit those in App Store Connect. The version must still be in an editable state,
+and the preflight above still runs.
+
+If a step fails under `--commit`, the error says which items were marked resolved and that the
+submission was not resubmitted. Re-run `appstore submit --commit` to finish (an item no longer
+`REJECTED` is not marked again), or resubmit it from App Review in App Store Connect.
 
 ### `release`
 
@@ -358,6 +391,7 @@ Do these in App Store Connect:
 - Create the app record.
 - Fill in the App Privacy labels.
 - Accept agreements, and set up tax and banking.
+- Reply to App Review's messages about a rejection.
 
 Not managed by this CLI (use App Store Connect): pricing and availability, age rating, app
 previews (videos), in-app purchases and subscriptions.
