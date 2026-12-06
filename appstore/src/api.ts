@@ -202,6 +202,8 @@ export interface AscApi {
   createReviewSubmission(): Promise<ReviewSubmission>;
   addReviewSubmissionItem(submissionId: string, versionId: string): Promise<void>;
   submitReviewSubmission(submissionId: string): Promise<ReviewSubmission>;
+  /** Marks an item App Review rejected as resolved, so its UNRESOLVED_ISSUES submission can be submitted again. */
+  resolveReviewSubmissionItem(itemId: string): Promise<ReviewSubmissionItem>;
   createPhasedRelease(versionId: string): Promise<PhasedRelease>;
   updatePhasedRelease(id: string, state: 'ACTIVE' | 'PAUSED' | 'COMPLETE'): Promise<PhasedRelease>;
   deletePhasedRelease(id: string): Promise<void>;
@@ -227,6 +229,7 @@ export const WRITE_METHODS = [
   'createReviewSubmission',
   'addReviewSubmissionItem',
   'submitReviewSubmission',
+  'resolveReviewSubmissionItem',
   'createPhasedRelease',
   'updatePhasedRelease',
   'deletePhasedRelease',
@@ -684,6 +687,14 @@ export function createAscApi(http: AscHttp, appId: string): AscApi {
       });
       if (!updated) throw new AscCliError(`PATCH /v1/reviewSubmissions/${submissionId} returned no submission`);
       return toSubmission(updated, false);
+    },
+
+    async resolveReviewSubmissionItem(itemId) {
+      const updated = await http.write('PATCH', `/v1/reviewSubmissionItems/${itemId}`, {
+        data: { type: 'reviewSubmissionItems', id: itemId, attributes: { resolved: true } },
+      });
+      if (!updated) throw new AscCliError(`PATCH /v1/reviewSubmissionItems/${itemId} returned no item`);
+      return { id: updated.id, state: optStr(attrs(updated).state), versionId: relId(updated, 'appStoreVersion') };
     },
 
     async createPhasedRelease(versionId) {

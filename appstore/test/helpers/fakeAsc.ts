@@ -21,6 +21,7 @@ import type {
   VersionLocalization,
   VersionLocalizationFields,
 } from '../../src/api';
+import { AscApiError } from '../../src/errors';
 import { inspectImage } from '../../src/imageinfo';
 import { png } from './images';
 import { WRITE_METHODS } from '../../src/api';
@@ -107,6 +108,8 @@ export class FakeAsc implements AscApi {
   processedState = 'APPROVED';
   /** Makes orderPlacements silently keep the old order (an "ok" that did nothing). */
   ignoreOrdering = false;
+  /** Makes resolveReviewSubmissionItem answer ok but leave the item REJECTED (an "ok" that did nothing). */
+  ignoreResolve = false;
   private readonly failures = new Map<Method, { err: unknown; remaining: number }>();
   private readonly polls = new Map<string, number>();
   private next = 1;
@@ -440,11 +443,25 @@ export class FakeAsc implements AscApi {
     if (!s) throw new Error(`fake: submission ${submissionId} does not exist`);
     const items = this.items.get(submissionId) ?? [];
     if (items.length === 0) throw new Error('fake: cannot submit an empty review submission');
+    const rejected = items.filter((i) => i.state === 'REJECTED');
+    if (rejected.length) {
+      throw new AscApiError('PATCH', `/v1/reviewSubmissions/${submissionId}`, 409, [
+        { code: 'STATE_ERROR', detail: `items ${rejected.map((i) => i.id).join(', ')} are still REJECTED` },
+      ]);
+    }
     s.state = 'WAITING_FOR_REVIEW';
     s.submittedDate = '2099-01-02T00:00:00Z';
     s.versionId = items[0]!.versionId;
     for (const i of items) if (i.versionId) this.mustVersion(i.versionId).state = 'WAITING_FOR_REVIEW';
     return clone(s);
+  }
+
+  async resolveReviewSubmissionItem(itemId: string): Promise<ReviewSubmissionItem> {
+    this.record('resolveReviewSubmissionItem', itemId);
+    const item = [...this.items.values()].flat().find((i) => i.id === itemId);
+    if (!item) throw new Error(`fake: review submission item ${itemId} does not exist`);
+    if (!this.ignoreResolve) item.state = 'READY_FOR_REVIEW';
+    return clone(item);
   }
 
   async createPhasedRelease(versionId: string): Promise<PhasedRelease> {
