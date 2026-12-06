@@ -104,7 +104,7 @@ settings when the walk from `--dir` as given finds none, or finds one that `--pa
 - **`--package` differs from the config:** if the config is in `--dir` itself, `play` fails.
   Otherwise `play` sets that config aside. When `--dir` passes through a symlink, the config found
   walking up from its real path is tried next, by the same rule. When no config is used, `play`
-  prints a note naming the one set aside and runs in ad-hoc mode.
+  prints a note naming the first config it set aside and runs in ad-hoc mode.
 - **No config found:** `--package <id>` gives ad-hoc mode. Without `--package`, `play` fails.
 - **Ad-hoc mode:** `changesNotSentForReview` is `false` (override with
   `--changes-not-sent-for-review`) and `defaultLocale` is `en-US`. `promoteRequiresVersionCode` is

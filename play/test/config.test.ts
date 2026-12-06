@@ -191,6 +191,17 @@ describe('findConfig / resolveContext: discovery', () => {
     expect(cap.err.join('\n')).toContain(`note: ${join(otherRoot, 'play.config.json')} is for another package; not used`);
   });
 
+  it('--dir symlinked from another app repo to a folder with no config above it falls to ad-hoc mode', () => {
+    const { repo: other, root: otherRoot } = appRepo({ packageName: 'com.other' });
+    const link = join(other, 'link');
+    symlinkSync(tempDir(), link);
+    const ctx = resolveContext({ dir: link, package: PKG }, '/');
+    expect(ctx.configPath).toBeUndefined();
+    expect(ctx.metadataDir).toBe(link);
+    expect(ctx.config.packageName).toBe(PKG);
+    expect(ctx.ignoredConfig).toBe(join(otherRoot, 'play.config.json'));
+  });
+
   it('--dir symlinked from another app repo to a real path with an unreadable config is an error, not ad-hoc mode', () => {
     const { repo: mine, root } = appRepo();
     writeFiles(root, { 'play.config.json': '{' });

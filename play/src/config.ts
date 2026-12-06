@@ -116,8 +116,8 @@ function refuseNesting(flags: ContextFlags, dir: string, configPath: string): vo
  * Settings come from the nearest play.config.json walking up from --dir (else the cwd), or else from
  * --dir's real path. The metadata dir is the config's own folder, unless --dir names a separate one;
  * a --dir above or inside the folder of a config found on either walk is refused. A config for another
- * package than --package is set aside, and the real-path config is tried next; when neither is used,
- * ad-hoc mode always requires --version-code to promote.
+ * package than --package is set aside, and the real-path config is tried next. Ad-hoc mode always
+ * requires --version-code to promote.
  */
 export function resolveContext(flags: ContextFlags, cwd: string = process.cwd()): ResolvedContext {
   for (const [name, value] of [
