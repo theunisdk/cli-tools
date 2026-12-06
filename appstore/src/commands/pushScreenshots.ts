@@ -1,5 +1,5 @@
-import type { LibraryImage, Placement, ScreenshotGroup } from '../api';
-import { AscCliError } from '../errors';
+import type { LibraryImage, Placement, PreviewPlacement, ScreenshotGroup } from '../api';
+import { AscCliError, describeError } from '../errors';
 import { assertNoProblems, checkScreenshotSet } from '../limits';
 import { type LocalImage, type LocalScreenshotSet, readLocalScreenshots } from '../metadata';
 import { type Change, type MutationOptions, type Outcome, runPlan } from '../plan';
@@ -47,6 +47,41 @@ export function planSet(set: LocalScreenshotSet, locId: string, live: Placement[
   const sameOrder = keep.length === live.length && keep.every((p, i) => p?.id === live[i]!.id);
   if (sameOrder) return undefined;
   return { set, locId, live, keep, remove: unused };
+}
+
+/** Why a pulled rendition that planSet left to upload cannot keep its live image. */
+function renditionProblem(img: LocalImage, p: SetPlan): string {
+  const where = `${p.set.locale}/${p.set.group}`;
+  const head = `${img.path}: is the rendition pull wrote for image ${img.pulledFrom.join(', ')}`;
+  const own = p.live.filter((x) => img.pulledFrom.includes(x.image.id));
+  const usedBy = p.set.images.find((other, i) => other !== img && own.some((x) => x.id === p.keep[i]?.id));
+  if (usedBy) return `${head}, which is already used by ${usedBy.name}; a live image can be placed once: delete this copy or replace it with the original`;
+  const failed = own.find((x) => !healthy(x));
+  if (failed) {
+    const why = failed.state === 'FAILED' ? 'placement FAILED' : `image ${failed.image.state}`;
+    return `${head}, which is FAILED in ${where} (${why}); a rendition cannot be uploaded in its place: replace this file with the original image`;
+  }
+  return `${head}, which is no longer in ${where}; replace it with the original, or re-run pull --screenshots`;
+}
+
+/** App previews are not managed: a note for each locale that has some, or that could not be checked. Read-only. */
+export async function previewNotes(s: Session, locs: { id: string; locale: string }[]): Promise<string[]> {
+  const notes: string[] = [];
+  for (const loc of [...locs].sort((a, b) => (a.locale < b.locale ? -1 : 1))) {
+    let previews: PreviewPlacement[];
+    try {
+      previews = await s.api.listPreviewPlacements(loc.id);
+    } catch (err) {
+      notes.push(`note: could not check ${loc.locale} for app previews (${describeError(err)}); any there are not managed by appstore`);
+      continue;
+    }
+    if (previews.length === 0) continue;
+    const groups = [...new Set(previews.map((x) => x.group ?? 'no group'))].sort();
+    notes.push(
+      `note: ${loc.locale} has ${previews.length} live app preview(s) (${groups.join(', ')}); app previews are not managed by appstore and are left unchanged`,
+    );
+  }
+  return notes;
 }
 
 export function describeSetPlan(p: SetPlan): string {
@@ -145,10 +180,10 @@ export async function pushScreenshots(s: Session, root: string, opts: Screenshot
   const writes = opts.commit && sets.length > 0;
   const version = targetVersion(await s.api.listVersions(), opts.version, { allowLive: !writes });
   if (writes) requireEditable(version, 'push-screenshots');
-  else if (!EDITABLE_STATES.has(version.state)) {
+  else if (!opts.commit && !EDITABLE_STATES.has(version.state)) {
     s.io.out(`note: version ${version.versionString} is ${version.state}, not editable: diff only, --commit would refuse it`);
   }
-  const libraryId = opts.commit ? await s.api.getAssetLibraryId() : '';
+  const libraryId = writes ? await s.api.getAssetLibraryId() : '';
 
   const plan = async () => {
     const locs = new Map((await s.api.listVersionLocalizations(version.id)).map((l) => [l.locale, l]));
@@ -167,12 +202,7 @@ export async function pushScreenshots(s: Session, root: string, opts: Screenshot
       const live = placementsByLocale.get(set.locale)!.filter((p) => p.group === set.group);
       const p = planSet(set, locs.get(set.locale)!.id, live);
       const uploads = p ? set.images.filter((_, i) => !p.keep[i]) : [];
-      for (const img of uploads.filter((x) => x.pulledFrom.length)) {
-        problems.push(
-          `${img.path}: is the rendition pull wrote for image ${img.pulledFrom.join(', ')}, which is no longer in ${set.locale}/${set.group}; ` +
-            'replace it with the original, or re-run pull --screenshots',
-        );
-      }
+      for (const img of uploads.filter((x) => x.pulledFrom.length)) problems.push(renditionProblem(img, p!));
       if (p) plans.push(p);
       else unchanged += set.images.length;
     }
@@ -182,12 +212,13 @@ export async function pushScreenshots(s: Session, root: string, opts: Screenshot
     for (const [locale, placements] of placementsByLocale) {
       for (const p of placements) if (!managed.has(`${locale}/${p.group}`)) unmanaged.add(`${locale}/${p.group}`);
     }
-    return { plans, unchanged, unmanaged };
+    return { plans, unchanged, unmanaged, locs: [...locs.values()] };
   };
 
   const first = await plan();
   s.io.out(`version ${version.versionString} [${version.state}]: ${first.unchanged} screenshot(s) already match, skipped`);
   for (const u of first.unmanaged) s.io.out(`note: live group ${u} has no local folder; left unchanged`);
+  for (const n of await previewNotes(s, first.locs)) s.io.out(n);
   const changes: Change[] = first.plans.map((p) => ({
     describe: describeSetPlan(p),
     apply: () => applySet(s, p, libraryId, opts),

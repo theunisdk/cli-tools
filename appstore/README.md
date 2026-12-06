@@ -122,10 +122,15 @@ Rules:
 - **An absent file leaves the live value alone. An empty file clears it.** A file is read with one
   trailing newline stripped.
 - Anything the layout doesn't know is an error (`en_US/`, `decription.txt`, a stray root file), so a
-  typo is never read as "not managed".
+  typo is never read as "not managed". That includes hidden entries (`.en-US/`, `.notes.txt`): only
+  `.DS_Store`, `.gitignore`, `.gitkeep` and `.keep` are ignored.
 - **The demo password is never stored in the repo.** `review_information/demo_password.txt` is
-  rejected. Set `demoPasswordKey` instead. An empty `demo_user.txt` turns the demo account off.
-  When `demoPasswordKey` is unset, the live password is left alone.
+  rejected, hidden or not. Set `demoPasswordKey` instead. An empty `demo_user.txt` turns the demo
+  account off. When `demoPasswordKey` is unset, the live password is left alone.
+- When App Review requires a demo account but has no user name for it, `pull` writes no
+  `demo_user.txt` and says so, so the next `push-listing` leaves the demo account on.
+- `push-listing` shows a change to `notes.txt` by length only, since review notes often hold demo
+  credentials.
 - `release_notes.txt` is pushed by `notes`, not by `push-listing`.
 - Category values are App Store Connect category ids (`GAMES`, `GAMES_CARD`, `PRODUCTIVITY`, ...).
 
@@ -169,12 +174,22 @@ ones.
   and the file is uploaded as a new image. Entries for deleted files are ignored. Leave it in the
   repo: deleting it turns every pulled rendition into a new image. A `pulled.json` that does not
   parse, or whose entries lack a field, is an error.
-- A pulled rendition is never uploaded. If its live image has left the group since the pull
-  (replaced in the App Store Connect web UI, say), `push-screenshots` stops with an error naming
-  the file: replace it with the original, or pull again. For the same reason the upload checks
-  (size, alpha, extension) skip pulled renditions and apply to every other file.
+- A pulled rendition is never uploaded. When it cannot keep its live image, `push-screenshots`
+  stops with an error naming the file and the reason:
+  - the live image has left the group since the pull (replaced in the App Store Connect web UI,
+    say): replace the file with the original, or pull again;
+  - the live placement or image FAILED: replace the file with the original (a pull would write the
+    same rendition again);
+  - another file is a copy of it and already keeps that live image: delete the copy, or replace it
+    with the original.
+
+  For the same reason the upload checks (size, alpha, extension) skip pulled renditions and apply
+  to every other file.
 - `pull` writes each group into a hidden `.<GROUP>.pulling` folder and then swaps it in. If one is
-  left behind, a pull was interrupted: `push-screenshots` stops until you delete it or pull again.
+  left behind, a pull was interrupted: `push-screenshots` stops until you delete it.
+- `screenshots` must be a folder. A file of that name is an error, not "not managed".
+- App preview videos are not managed. `pull --screenshots` and `push-screenshots` name each locale
+  that has live previews in a note and leave them alone.
 - With `--commit`, a group is changed in this order:
   1. Upload every new image and wait for App Store Connect to process it (a FAILED image stops the
      run before any placement changes).

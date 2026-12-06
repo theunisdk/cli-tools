@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import type { AppInfoFields, Categories, CategorySlot, ReviewDetailFields, VersionLocalizationFields } from './api';
 import { CONFIG_FILE } from './config';
@@ -71,6 +71,10 @@ function isFile(p: string): boolean {
   return existsSync(p) && statSync(p).isFile();
 }
 
+/** Dot-entries tools leave behind. Any other dot-entry is reported like any unknown entry. */
+const IGNORED_DOT_ENTRIES = new Set(['.DS_Store', '.gitignore', '.gitkeep', '.keep']);
+const ignored = (name: string) => IGNORED_DOT_ENTRIES.has(name);
+
 /** Reads a text file; strips one trailing newline. Undefined when there is no file (the layout check reports a folder there). */
 export function readText(path: string): string | undefined {
   if (!isFile(path)) return undefined;
@@ -95,7 +99,7 @@ export function readMetadata(root: string): LocalMetadata {
   const unknown: string[] = [];
   const localeNames: string[] = [];
   for (const name of readdirSync(root)) {
-    if (name.startsWith('.')) continue;
+    if (ignored(name)) continue;
     const path = join(root, name);
     if (isDir(path)) {
       if (ROOT_DIRS.has(name)) continue;
@@ -112,7 +116,7 @@ export function readMetadata(root: string): LocalMetadata {
     const appInfo: Partial<AppInfoFields> = {};
     const version: Partial<VersionLocalizationFields> = {};
     for (const entry of readdirSync(dir)) {
-      if (entry.startsWith('.')) continue;
+      if (ignored(entry)) continue;
       if (!LOCALE_FILES.has(entry) || !isFile(join(dir, entry))) unknown.push(`${locale}/${entry}`);
     }
     for (const [file, field] of Object.entries(APP_INFO_FILES)) {
@@ -137,8 +141,8 @@ export function readMetadata(root: string): LocalMetadata {
   if (isDir(reviewDir)) {
     review = {};
     for (const entry of readdirSync(reviewDir)) {
-      if (entry.startsWith('.')) continue;
-      if (entry === FORBIDDEN_REVIEW_FILE) {
+      if (ignored(entry)) continue;
+      if (entry.replace(/^\.+/, '') === FORBIDDEN_REVIEW_FILE) {
         throw new AscCliError(
           `${join(reviewDir, entry)}: the demo password must not be stored in the repo; delete it and set ` +
             '"demoPasswordKey" (doppler:<project>/<config>/<SECRET> or env:<VAR>) in appstore.config.json',
@@ -162,12 +166,14 @@ export interface MetadataSnapshot {
   locales: { locale: string; appInfo?: AppInfoFields; version?: VersionLocalizationFields }[];
   copyright: string;
   categories: Categories;
-  review?: ReviewTextFields;
+  /** demoAccountName undefined: no demo_user.txt, so push-listing leaves the demo account alone. */
+  review?: Omit<ReviewTextFields, 'demoAccountName'> & { demoAccountName?: string };
 }
 
 /**
  * Writes what pull read. Every field gets its file, an empty one when App Store Connect has no value,
- * except release_notes.txt, which is written only when the version has notes.
+ * except release_notes.txt, written only when the version has notes, and demo_user.txt, written only
+ * when the snapshot has a demoAccountName.
  */
 export function writeMetadata(root: string, snap: MetadataSnapshot): string[] {
   const written: string[] = [];
@@ -195,7 +201,11 @@ export function writeMetadata(root: string, snap: MetadataSnapshot): string[] {
   if (snap.review) {
     const dir = join(root, REVIEW_DIR);
     mkdirSync(dir, { recursive: true });
-    for (const [file, field] of Object.entries(REVIEW_FILES)) put(join(dir, file), snap.review[field]);
+    for (const [file, field] of Object.entries(REVIEW_FILES)) {
+      const value = snap.review[field];
+      if (value === undefined) rmSync(join(dir, file), { force: true });
+      else put(join(dir, file), value);
+    }
   }
   return written;
 }
@@ -272,11 +282,12 @@ export function readPullManifest(path: string): PulledEntry[] {
  */
 export function readLocalScreenshots(root: string): LocalScreenshotSet[] {
   const base = join(root, SCREENSHOTS_DIR);
-  if (!isDir(base)) return [];
+  if (lstatSync(base, { throwIfNoEntry: false }) === undefined) return [];
+  if (!isDir(base)) throw new AscCliError(`${base}: not a folder; screenshots/ must be a folder (or absent, to leave screenshots alone)`);
   const sets: LocalScreenshotSet[] = [];
   const unknown: string[] = [];
   for (const locale of readdirSync(base).sort(byteOrder)) {
-    if (locale.startsWith('.')) continue;
+    if (ignored(locale)) continue;
     const localeDir = join(base, locale);
     if (!isDir(localeDir) || !LOCALE_RE.test(locale)) {
       unknown.push(`${SCREENSHOTS_DIR}/${locale}`);
@@ -286,16 +297,16 @@ export function readLocalScreenshots(root: string): LocalScreenshotSet[] {
       if (STAGING_RE.test(group)) {
         throw new AscCliError(`${join(localeDir, group)}: left by an interrupted pull; delete it and re-run pull --screenshots`);
       }
-      if (group.startsWith('.')) continue;
+      if (ignored(group)) continue;
       const dir = join(localeDir, group);
       if (!isDir(dir) || !GROUP_RE.test(group)) {
         unknown.push(`${SCREENSHOTS_DIR}/${locale}/${group}`);
         continue;
       }
-      const entries = readdirSync(dir).filter((f) => !f.startsWith('.'));
+      const entries = readdirSync(dir).filter((f) => !ignored(f));
       const hasManifest = entries.includes(PULL_MANIFEST) && isFile(join(dir, PULL_MANIFEST));
       const files = entries.filter((f) => !(hasManifest && f === PULL_MANIFEST)).sort(byteOrder);
-      const bad = files.filter((f) => !IMAGE_EXTS.has(extname(f).toLowerCase()) || !isFile(join(dir, f)));
+      const bad = files.filter((f) => f.startsWith('.') || !IMAGE_EXTS.has(extname(f).toLowerCase()) || !isFile(join(dir, f)));
       if (bad.length) {
         unknown.push(...bad.map((f) => `${SCREENSHOTS_DIR}/${locale}/${group}/${f}`));
         continue;

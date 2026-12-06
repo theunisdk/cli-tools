@@ -2,8 +2,9 @@ import type { AppInfo, Version } from '../api';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { AscCliError } from '../errors';
-import { LOCALE_RE, type MetadataSnapshot, PULL_MANIFEST, type PulledImage, SCREENSHOTS_DIR, type ReviewTextFields, writeMetadata, writeScreenshotSet } from '../metadata';
+import { LOCALE_RE, type MetadataSnapshot, PULL_MANIFEST, type PulledImage, SCREENSHOTS_DIR, writeMetadata, writeScreenshotSet } from '../metadata';
 import { EDITABLE_STATES, LIVE_STATE, openApp, pickVersions, type Session, targetVersion } from '../session';
+import { previewNotes } from './pushScreenshots';
 
 const isLiveInfo = (i: AppInfo) => i.state === LIVE_STATE;
 const isEditableInfo = (i: AppInfo) => EDITABLE_STATES.has(i.state);
@@ -52,20 +53,24 @@ export async function pull(s: Session, root: string, opts: { version?: string; s
     throw new AscCliError(`App Store Connect returned no localizations for version ${version.versionString}: nothing to pull`);
   }
 
-  let review: ReviewTextFields | undefined;
+  let review: MetadataSnapshot['review'];
+  let demoRequiredNoName = false;
   if (version.reviewDetailId) {
     const d = await s.api.getReviewDetail(version.reviewDetailId);
+    // An empty demo_user.txt means "demo account off", so "required, no name" gets no file at all.
+    demoRequiredNoName = d.demoAccountRequired && d.demoAccountName === '';
     review = {
       contactFirstName: d.contactFirstName,
       contactLastName: d.contactLastName,
       contactPhone: d.contactPhone,
       contactEmail: d.contactEmail,
-      demoAccountName: d.demoAccountRequired ? d.demoAccountName : '',
+      demoAccountName: demoRequiredNoName ? undefined : d.demoAccountRequired ? d.demoAccountName : '',
       notes: d.notes,
     };
   }
 
   const shots: { locale: string; group: string; images: PulledImage[] }[] = [];
+  const previews = opts.screenshots ? await previewNotes(s, versionLocs) : [];
   if (opts.screenshots) {
     for (const loc of versionLocs) {
       const groups = new Map<string, PulledImage[]>();
@@ -123,6 +128,12 @@ export async function pull(s: Session, root: string, opts: { version?: string; s
     s.io.out(`${l.locale}: ${[l.appInfo && 'app info', l.version && `version ${version.versionString}`].filter(Boolean).join(' + ')} written`);
   }
   if (!review) s.io.out(`version ${version.versionString} has no review details: review_information/ not written`);
+  if (demoRequiredNoName) {
+    s.io.err(
+      'note: the App Review demo account is required but has no user name: review_information/demo_user.txt not written, ' +
+        'so push-listing leaves the demo account alone. Put the user name in it to manage the demo account.',
+    );
+  }
   let imageCount = 0;
   for (const set of shots) {
     writeScreenshotSet(root, set.locale, set.group, set.images);
@@ -141,6 +152,7 @@ export async function pull(s: Session, root: string, opts: { version?: string; s
         }
       }
     }
+    for (const n of previews) s.io.err(n);
     s.io.err(
       `note: screenshots are re-encoded renditions, not the uploaded files. Each group's ${PULL_MANIFEST} maps them to the live ` +
         'images, so push-screenshots keeps a live image while its file is unchanged; an edited or new file is uploaded.',

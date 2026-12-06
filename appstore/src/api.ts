@@ -153,6 +153,12 @@ export interface Placement {
   image: LibraryImage;
 }
 
+/** An APP_PREVIEW placement, read only to say it is not managed. group is undefined when none is given. */
+export interface PreviewPlacement {
+  id: string;
+  group?: string;
+}
+
 /**
  * The subset of the App Store Connect API (v4.6.1) this CLI uses, for one app.
  * Every method throws on an API failure; an empty list is always a real, successful empty.
@@ -177,6 +183,8 @@ export interface AscApi {
   getRefData(): Promise<RefData>;
   /** APP_SCREENSHOT placements of a version localization, in display order within each group. */
   listScreenshotPlacements(versionLocalizationId: string): Promise<Placement[]>;
+  /** APP_PREVIEW placements (app preview videos) of a version localization. */
+  listPreviewPlacements(versionLocalizationId: string): Promise<PreviewPlacement[]>;
   getImage(imageId: string): Promise<LibraryImage>;
   download(url: string): Promise<Buffer>;
 
@@ -551,6 +559,14 @@ export function createAscApi(http: AscHttp, appId: string): AscApi {
           image: toImage(image),
         };
       });
+    },
+
+    async listPreviewPlacements(versionLocalizationId) {
+      const { data } = await http.getAll(`/v1/appStoreVersionLocalizations/${versionLocalizationId}/placements`, {
+        'filter[placementType]': 'APP_PREVIEW',
+        limit: 200,
+      });
+      return data.map((p) => ({ id: p.id, group: optStr(attrs(p).placementGroup) }));
     },
 
     async getImage(imageId) {

@@ -60,8 +60,10 @@ export function checkReleaseNotes(locale: string, text: string, file: string): s
   return n > LIMITS.whatsNew ? [`${locale}: release notes are ${n} chars (max ${LIMITS.whatsNew}) (${file})`] : [];
 }
 
-/** Checks a set against its placement group: count, and each image against one of the group's specs. */
-/** The count is checked over `images`; the specs over `toCheck`. */
+/**
+ * Checks a set against its placement group: count, and each image against one of the group's specs.
+ * The count is checked over `images`; the specs over `toCheck`.
+ */
 export function checkScreenshotSet(where: string, group: ScreenshotGroup, images: LocalImage[], toCheck: LocalImage[] = images): string[] {
   const problems: string[] = [];
   if (images.length > group.maxCount) {

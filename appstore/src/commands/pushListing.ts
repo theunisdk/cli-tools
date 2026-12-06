@@ -27,7 +27,8 @@ export function describeFieldChange(field: string, before: string, after: string
   return `${field}: changed (${charCount(before)} -> ${charCount(after)} chars, first difference at char ${i})`;
 }
 
-type Diff<T> = { field: keyof T & string; before: string; after: string; secret?: boolean }[];
+/** secret: nothing of the value is shown. lengthOnly: only its length (review notes often hold demo credentials). */
+type Diff<T> = { field: keyof T & string; before: string; after: string; secret?: boolean; lengthOnly?: boolean }[];
 
 /** Field differences. A record that does not exist live differs in every managed field, even an empty one. */
 function diffFields<T extends object>(want: Partial<T>, have: T | undefined, skip: string[] = []): Diff<T> {
@@ -41,7 +42,11 @@ function diffFields<T extends object>(want: Partial<T>, have: T | undefined, ski
 }
 
 const describeDiff = <T>(d: Diff<T>[number]) =>
-  d.secret ? `${d.field}: changed (value hidden)` : describeFieldChange(d.field, d.before, d.after);
+  d.secret
+    ? `${d.field}: changed (value hidden)`
+    : d.lengthOnly
+      ? `${d.field}: changed (${charCount(d.before)} -> ${charCount(d.after)} chars, value hidden)`
+      : describeFieldChange(d.field, d.before, d.after);
 
 const CATEGORY_ID_RE = /^[A-Z][A-Z0-9_]*$/;
 
@@ -184,7 +189,7 @@ export async function planListing({ s, meta, wantedVersion, demoPassword }: Plan
     }
     const diff: Diff<ReviewDetailFields> = [];
     for (const d of diffFields<ReviewDetailFields>({ ...want, demoAccountRequired: undefined }, have)) {
-      diff.push(d.field === 'demoAccountPassword' ? { ...d, secret: true } : d);
+      diff.push(d.field === 'demoAccountPassword' ? { ...d, secret: true } : d.field === 'notes' ? { ...d, lengthOnly: true } : d);
     }
     if (want.demoAccountRequired !== undefined && want.demoAccountRequired !== (have?.demoAccountRequired ?? false)) {
       diff.push({ field: 'demoAccountRequired', before: String(have?.demoAccountRequired ?? false), after: String(want.demoAccountRequired) });
