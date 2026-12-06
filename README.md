@@ -80,6 +80,25 @@ See [play/README.md](play/README.md) for setup, the config file and every comman
 
 **Requires:** Node.js 20+ and `pnpm` (to build), `doppler` (for the service-account key)
 
+### appstore
+
+The iOS counterpart of `play`. It drives the App Store Connect API after EAS has uploaded a build:
+`status`, creating the version and attaching the build, store listing, What's New, screenshots
+(through the App Asset Library), review submission and release, including phased release. Each
+app keeps its config and fastlane-deliver-style metadata in `store/appstore/`. Every mutating
+command is validate-only unless you pass `--commit`.
+
+```bash
+cd ~/dev/noldor/holodek
+appstore status
+appstore push-listing                     # validate only: diff against App Store Connect
+appstore push-listing --commit
+```
+
+See [appstore/README.md](appstore/README.md) for setup, the config file, the metadata layout and every command.
+
+**Requires:** Node.js 20+ and `pnpm` (to build), `doppler` (for the API key)
+
 ### transcribe
 
 Transcribes audio files to text using the OpenAI Whisper API. Handles format conversion and automatically splits large files into chunks to stay within API size limits.
@@ -97,7 +116,7 @@ export OPENAI_API_KEY='your-api-key'
 
 ## Installation
 
-Clone the repository and run the installer. It copies all tools to `/usr/local/bin` so they're available globally. `play` is built with pnpm (as you, not root) and installed as a single bundled file.
+Clone the repository and run the installer. It copies all tools to `/usr/local/bin` so they're available globally. `play` and `appstore` are built with pnpm (as you, not root) and each is installed as a single bundled file.
 
 ```bash
 git clone <repo-url>
@@ -108,8 +127,8 @@ sudo bash install-utils.sh
 Install only some tools, or install without sudo into a directory on your `PATH`:
 
 ```bash
-sudo bash install-utils.sh play
-PREFIX=~/.local/bin bash install-utils.sh play
+sudo bash install-utils.sh play appstore
+PREFIX=~/.local/bin bash install-utils.sh play appstore
 ```
 
 To install a single tool manually:
@@ -134,7 +153,7 @@ Not all dependencies are required — each tool only needs its specific ones (li
 Remove any tool by deleting it from `/usr/local/bin`:
 
 ```bash
-sudo rm /usr/local/bin/{cleanZoneFiles,initClaudeSettings,md2pdf,packme,pdf2md,play,transcribe}
+sudo rm /usr/local/bin/{appstore,cleanZoneFiles,initClaudeSettings,md2pdf,packme,pdf2md,play,transcribe}
 ```
 
 ## License

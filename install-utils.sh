@@ -5,7 +5,8 @@
 #   sudo bash install-utils.sh play                    # only the named tools
 #   PREFIX=~/.local/bin bash install-utils.sh play     # no sudo: install into a dir on your PATH
 #
-# The `play` CLI (play/) is a Node project: it is built with pnpm and installed as one bundled file.
+# The `play` (play/) and `appstore` (appstore/) CLIs are Node projects: each is built with pnpm and
+# installed as one bundled file.
 
 set -euo pipefail
 
@@ -44,32 +45,36 @@ for file in "$SCRIPT_DIR"/*; do
     count=$((count + 1))
 done
 
-# play: build as the invoking user (not root, so node_modules stays theirs), then install the bundle.
-# On a plain `install-utils.sh` a missing toolchain skips play with a warning; `install-utils.sh play` fails.
-install_play() {
+# Node CLIs (play/, appstore/): build as the invoking user (not root, so node_modules stays theirs), then
+# install the bundle. On a plain `install-utils.sh` a missing toolchain skips the tool with a warning;
+# naming it (`install-utils.sh play`) fails instead.
+install_node_cli() {
+    local name="$1"
     local as_user=()
     if [ "$(id -u)" -eq 0 ]; then
         if [ -z "${SUDO_USER:-}" ] || [ "$SUDO_USER" = root ]; then
-            echo "play: refusing to build as root; run via sudo from your user, or use PREFIX=~/.local/bin without sudo" >&2
+            echo "$name: refusing to build as root; run via sudo from your user, or use PREFIX=~/.local/bin without sudo" >&2
             return 1
         fi
         as_user=(sudo -u "$SUDO_USER" -H)
     fi
-    local build='command -v node >/dev/null && command -v pnpm >/dev/null || { echo "play: needs node and pnpm on PATH" >&2; exit 3; }
+    local build='command -v node >/dev/null && command -v pnpm >/dev/null || { echo "$2: needs node and pnpm on PATH" >&2; exit 3; }
 cd "$1" && pnpm install --frozen-lockfile && pnpm build'
-    echo "Building: play"
-    "${as_user[@]}" bash -lc "$build" _ "$SCRIPT_DIR/play" || return 1
-    echo "Installing: play"
-    install -m 755 "$SCRIPT_DIR/play/dist/play.cjs" "$PREFIX/play"
+    echo "Building: $name"
+    ${as_user[@]+"${as_user[@]}"} bash -lc "$build" _ "$SCRIPT_DIR/$name" "$name" || return 1
+    echo "Installing: $name"
+    install -m 755 "$SCRIPT_DIR/$name/dist/$name.cjs" "$PREFIX/$name"
 }
 
-if [ -d "$SCRIPT_DIR/play" ] && wanted play; then
-    if install_play; then
-        count=$((count + 1))
-    elif [ ${#WANTED[@]} -eq 0 ]; then
-        echo "warning: play was not installed (see above); the other tools were" >&2
+for name in play appstore; do
+    if [ -d "$SCRIPT_DIR/$name" ] && wanted "$name"; then
+        if install_node_cli "$name"; then
+            count=$((count + 1))
+        elif [ ${#WANTED[@]} -eq 0 ]; then
+            echo "warning: $name was not installed (see above); the other tools were" >&2
+        fi
     fi
-fi
+done
 
 if [ ${#WANTED[@]} -gt 0 ] && [ "$count" -ne ${#WANTED[@]} ]; then
     echo "error: asked for ${#WANTED[@]} tool(s) (${WANTED[*]}) but installed $count" >&2
