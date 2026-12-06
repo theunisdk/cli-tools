@@ -92,7 +92,7 @@ refuses to run without an explicit `--version-code`.
 `play` walks up from `--dir` (else from the cwd). In each folder it checks `play.config.json` and
 `store/play/play.config.json`, and the first match supplies the settings. When `--dir` is or passes
 through a symlink, `play` also walks up from its real path; a config found only there supplies the
-settings when the walk from `--dir` as given finds none.
+settings when the walk from `--dir` as given finds none, or finds one that `--package` sets aside.
 
 - **Metadata dir:** the config's own folder. The exception is a `--dir` that holds no config itself,
   for example a scratch copy inside an app repo. Then `--dir` is the metadata dir, and the settings
@@ -102,7 +102,9 @@ settings when the walk from `--dir` as given finds none.
 - **`--package` matches the config:** the config is used. This is how holodek's
   `promoteRequiresVersionCode` holds even with `--package`.
 - **`--package` differs from the config:** if the config is in `--dir` itself, `play` fails.
-  Otherwise it prints a note, ignores that config, and runs in ad-hoc mode.
+  Otherwise `play` sets that config aside. When `--dir` passes through a symlink, the config found
+  walking up from its real path is tried next, by the same rule. When no config is used, `play`
+  prints a note naming the one set aside and runs in ad-hoc mode.
 - **No config found:** `--package <id>` gives ad-hoc mode. Without `--package`, `play` fails.
 - **Ad-hoc mode:** `changesNotSentForReview` is `false` (override with
   `--changes-not-sent-for-review`) and `defaultLocale` is `en-US`. `promoteRequiresVersionCode` is
