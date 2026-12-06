@@ -296,6 +296,11 @@ describe('#7 screenshots/ that is not a folder', () => {
     expect(() => readLocalScreenshots(root)).toThrow(`metadata dir ${root} does not exist or is not a folder`);
   });
 
+  it('a metadata root that does not exist is an error, not "not managed"', () => {
+    const root = join(tempDir(), 'nope');
+    expect(() => readLocalScreenshots(root)).toThrow(`metadata dir ${root} does not exist or is not a folder`);
+  });
+
   it('readLocalScreenshots reports it instead of reading it as "not managed"', () => {
     const root = metadataDir({ 'en-US/name.txt': 'N' });
     writeFileSync(join(root, 'screenshots'), 'oops');
