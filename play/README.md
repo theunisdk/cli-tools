@@ -32,9 +32,16 @@ sudo bash install-utils.sh play                    # build play/, install /usr/l
 PREFIX=~/.local/bin bash install-utils.sh play     # no sudo: any dir on your PATH
 ```
 
-The installer runs `pnpm install --frozen-lockfile && pnpm build` in `play/`. Under sudo it builds
-as the invoking user. Then it installs the single bundled file `dist/play.cjs` as `$PREFIX/play`.
-Run it without arguments to install every utility in the repo.
+The installer runs `pnpm install --frozen-lockfile && pnpm build` in `play/`, then installs the
+single bundled file `dist/play.cjs` as `$PREFIX/play`.
+
+- Under sudo it builds as the invoking user (`SUDO_USER`), in a login shell so that user's
+  node and pnpm are on PATH. Without sudo it builds with your current PATH.
+- It refuses to build as real root (root with no `SUDO_USER`, or `SUDO_USER=root`), so
+  `node_modules` never ends up owned by root.
+- Run it without arguments to install every utility in the repo. Then a failed `play` build, for
+  example with node or pnpm missing from PATH, skips `play` with a warning and installs the rest.
+  `install-utils.sh play` fails instead.
 
 ### Service account
 
@@ -87,7 +94,8 @@ refuses to run without an explicit `--version-code`.
 
 - **Metadata dir:** the config's own folder. The exception is a `--dir` that holds no config itself,
   for example a scratch copy inside an app repo. Then `--dir` is the metadata dir, and the settings
-  still come from the config above it.
+  still come from the config above it. A `--dir` above the config's folder (`--dir store`) or inside
+  it (`--dir store/play/en-US`) is an error: pass the config's folder or the app repo root.
 - **`--package` matches the config:** the config is used. This is how holodek's
   `promoteRequiresVersionCode` holds even with `--package`.
 - **`--package` differs from the config:** if the config is in `--dir` itself, `play` fails.
@@ -101,6 +109,8 @@ refuses to run without an explicit `--version-code`.
 More rules:
 
 - `--key` overrides the config's `key`.
+- A config path that cannot be checked (for example a `store/` folder you have no permission to
+  enter) is an error. It never counts as "no config", so it never falls back to ad-hoc mode.
 - An empty `--dir`, `--package`, `--key` or `--version-code` is an error. It never counts as "not given".
 - `--changes-not-sent-for-review` can only switch the setting on. It cannot turn off a config `true`.
 - Global options work before or after the command: `play status --dir ../app` works.
@@ -119,7 +129,10 @@ The value must be service-account JSON with `type: "service_account"`, `client_e
 
 ## Metadata layout
 
-The layout is compatible with fastlane `supply`. It lives under `store/play/` next to the config:
+The layout follows fastlane `supply`'s for the parts `play` manages, but it is stricter. `supply`'s
+`images/promoGraphic.*`, `images/tvBanner.*`, `images/tvScreenshots/` and `images/wearScreenshots/`
+are unrecognised entries, so `push-images` fails on a full `supply` download until they are removed.
+It lives under `store/play/` next to the config:
 
 ```
 store/play/
@@ -145,22 +158,28 @@ store/play/
 - A locale folder name must match `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`. Any other folder is an error; dot folders are ignored.
 - **Trailing newline**: one trailing newline (`\n` or `\r\n`) is stripped on read. `pull` writes
   every file with one trailing newline. A second newline counts as content.
-- **Unrecognised entries are errors.** Each error names the path. They cover:
+- **Unrecognised entries are errors.** Each error names the path. Every command that reads the
+  metadata dir checks:
   - a top-level file other than `play.config.json` (for example a misplaced `title.txt`);
   - a top-level folder that is not a locale (`en_US`);
-  - an unknown file in a locale folder, or a `changelogs`/`images` that is a file, not a folder;
-  - a changelog not named `<versionCode>.txt` or `default.txt` (`defualt.txt`, `1005.tx`);
-  - an unknown name under `images/` (`phoneScreenshot/`, `featuregraphic.png`, `icon.webp`).
+  - an unknown file in a locale folder;
+  - a `changelogs`/`images` that is a file, or a text file (`title.txt`, ...) that is a folder;
+  - a changelog not named `<versionCode>.txt` or `default.txt` (`defualt.txt`, `1005.tx`,
+    `01005.txt`, `0.txt`), or one with a valid name that is not a file.
+
+  `push-images` also checks the names under `images/` (`phoneScreenshot/`, `featuregraphic.png`,
+  `icon.webp`); the other commands do not read `images/`.
 
   A typo is never read as "not managed", and never makes `default.txt`'s notes go out in place of
-  a misnamed `N.txt`. Dot files are ignored.
+  a misnamed `N.txt`. Dot files are ignored. A broken symlink, or a file or folder `play` has no
+  permission to read, is an error too, never "absent".
 - **Screenshot order** is filename byte order, the same order as `ls` and fastlane. Zero-pad your
   numbers: `01.png, 02.png, ... 10.png`, not `1.png, 10.png, 2.png`. Dotfiles are ignored. Any other
   non-PNG/JPEG file in a screenshot folder is an error.
 - A missing image file or folder, or an empty screenshot folder, means `play` does not manage that
   type. The live images are left alone.
 - **Changelog lookup** for version code N: `<locale>/changelogs/N.txt`, else
-  `<locale>/changelogs/default.txt`. Files in `changelogs/` must match `^(\d+|default)\.txt$`.
+  `<locale>/changelogs/default.txt`. Files in `changelogs/` must match `^([1-9]\d*|default)\.txt$`.
 - **Which locales need notes**: every locale folder in the metadata dir, including listing-only
   ones. Each must have `N.txt` or `default.txt`. `defaultLocale` must have a folder. Notes are sent
   for exactly these locales.
@@ -173,7 +192,8 @@ store/play/
 Every mutating command (`push-listing`, `push-images`, `notes`, `promote`, `rollout ...`) works
 like this:
 
-1. Local checks run first, before any API call.
+1. Local checks run first, before any API call and before the key is loaded, so a metadata error
+   shows even when the key cannot be read.
 2. Insert an edit.
 3. Apply the changes inside the edit and list each change.
 4. Call `edits.validate`.
@@ -222,8 +242,11 @@ play pull
   Screenshots are renamed `01.png`, `02.png`, and so on.
 - It downloads original images (`=s0`) and fails if a download does not match Play's sha256.
 - It writes the notes of the newest production release as `<locale>/changelogs/<versionCode>.txt`.
+  A release with no version code gets no changelog, with a message.
 - It does not delete locale folders that are not live.
-- It reads and verifies everything before it writes, so a failed pull leaves the dir untouched.
+- It reads and verifies everything before it writes, so a failure while reading or verifying leaves
+  the dir untouched. A write error can leave some files written. So can a failure to delete the
+  read-only edit at the end: the files are written, and `pull` still exits 1.
 
 Commit or stash local edits before you run it.
 

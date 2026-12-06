@@ -58,11 +58,18 @@ export function buildProgram(deps: Deps): Command {
     }
     return ctx;
   };
-  const sessionOf = (ctx: ResolvedContext): Session => ({
-    api: deps.makeApi(ctx.config.packageName, ctx.config.key),
-    io: deps.io,
-    packageName: ctx.config.packageName,
-  });
+  /** The API, and so the key (doppler), is created on first use: local checks run without credentials. */
+  const sessionOf = (ctx: ResolvedContext): Session => {
+    let api: PlayApi | undefined;
+    return {
+      get api() {
+        api ??= deps.makeApi(ctx.config.packageName, ctx.config.key);
+        return api;
+      },
+      io: deps.io,
+      packageName: ctx.config.packageName,
+    };
+  };
   const mutationOpts = (cmd: Command, ctx: ResolvedContext): MutationOptions => {
     const flags = cmd.optsWithGlobals<GlobalOpts>();
     const commit = Boolean(flags.commit);

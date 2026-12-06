@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { main } from '../src/cli';
+import { PlayCliError } from '../src/errors';
 import { FakePlay } from './helpers/fakePlay';
-import { appRepo, runCli, tempDir, writeFiles } from './helpers/fixtures';
+import { appRepo, captureIO, runCli, tempDir, writeFiles } from './helpers/fixtures';
 
 describe('main', () => {
   it('--help returns 0 and prints usage', async () => {
@@ -114,5 +116,50 @@ describe('status notes', () => {
     const { repo } = appRepo();
     const { cap } = await runCli(['status', '--full'], fake(), repo);
     expect(cap.out).toContain(`    notes en-US: ${longNotes}`);
+  });
+});
+
+describe('local checks run before the key is loaded', () => {
+  async function runWithKeyError(argv: string[], cwd: string) {
+    const cap = captureIO();
+    let made = 0;
+    const code = await main(argv, {
+      io: cap.io,
+      cwd,
+      makeApi: () => {
+        made++;
+        throw new PlayCliError('doppler exited 1: not logged in');
+      },
+    });
+    return { code, cap, made };
+  }
+
+  it.each([
+    ['notes', ['notes', '--track', 'production']],
+    ['promote', ['promote', '--version-code', '1005']],
+  ])('%s reports a bad changelog, not a key error', async (_name, argv) => {
+    const { repo } = appRepo({}, { 'en-US/changelogs/default.txt': '\n' });
+    const { code, cap, made } = await runWithKeyError(argv, repo);
+    expect(code).toBe(1);
+    expect(cap.text()).toContain('release notes');
+    expect(cap.text()).not.toContain('doppler');
+    expect(made).toBe(0);
+  });
+
+  it('a key error still fails a command that reaches Play', async () => {
+    const { repo } = appRepo();
+    const { code, cap, made } = await runWithKeyError(['status'], repo);
+    expect(code).toBe(1);
+    expect(cap.err.at(-1)).toBe('play: error: doppler exited 1: not logged in');
+    expect(made).toBe(1);
+  });
+
+  it('the API is built once per command', async () => {
+    const { repo } = appRepo();
+    let made = 0;
+    const fake = new FakePlay({ tracks: [{ track: 'production', releases: [] }] });
+    const code = await main(['status'], { io: captureIO().io, cwd: repo, makeApi: () => (made++, fake) });
+    expect(code).toBe(0);
+    expect(made).toBe(1);
   });
 });

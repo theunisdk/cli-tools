@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { PlayCliError } from './errors';
+import { isDir, statIfExists } from './fsinfo';
 
 export const CONFIG_FILE = 'play.config.json';
 
@@ -69,7 +70,7 @@ export function findConfig(start: string): string | undefined {
   let dir = resolve(start);
   for (;;) {
     for (const candidate of [join(dir, CONFIG_FILE), join(dir, 'store', 'play', CONFIG_FILE)]) {
-      if (existsSync(candidate)) return candidate;
+      if (statIfExists(candidate)) return candidate;
     }
     const parent = dirname(dir);
     if (parent === dir) return undefined;
@@ -77,10 +78,17 @@ export function findConfig(start: string): string | undefined {
   }
 }
 
+/** True when `inner` is strictly below `outer`. */
+function contains(outer: string, inner: string): boolean {
+  const rel = relative(outer, inner);
+  return rel !== '' && rel.split(sep)[0] !== '..' && !isAbsolute(rel);
+}
+
 /**
  * Settings come from the nearest play.config.json walking up from --dir (else the cwd). The metadata
- * dir is the config's own folder, unless --dir names a different one. A config for another package
- * than --package is set aside, and ad-hoc mode always requires --version-code to promote.
+ * dir is the config's own folder, unless --dir names a separate one; a --dir above or inside that
+ * folder is refused. A config for another package than --package is set aside, and ad-hoc mode
+ * always requires --version-code to promote.
  */
 export function resolveContext(flags: ContextFlags, cwd: string = process.cwd()): ResolvedContext {
   for (const [name, value] of [
@@ -94,7 +102,7 @@ export function resolveContext(flags: ContextFlags, cwd: string = process.cwd())
   let dir: string | undefined;
   if (flags.dir !== undefined) {
     dir = resolve(cwd, flags.dir);
-    if (!existsSync(dir) || !statSync(dir).isDirectory()) {
+    if (!isDir(dir)) {
       throw new PlayCliError(`--dir ${flags.dir}: not a directory`);
     }
   }
@@ -120,7 +128,14 @@ export function resolveContext(flags: ContextFlags, cwd: string = process.cwd())
   if (configPath) {
     const config = parseConfig(readFileSync(configPath, 'utf8'), configPath);
     if (flags.key !== undefined) config.key = flags.key;
-    return { config, configPath, metadataDir: ownsDir(configPath) ? dirname(configPath) : dir, ignoredConfig };
+    const configDir = dirname(configPath);
+    if (dir !== undefined && !ownsDir(configPath) && (contains(configDir, dir) || contains(dir, configDir))) {
+      throw new PlayCliError(
+        `--dir ${flags.dir} is ${contains(configDir, dir) ? 'inside' : 'above'} the metadata dir ${configDir}: ` +
+          'pass that dir or the app repo root, or a separate folder for a scratch copy',
+      );
+    }
+    return { config, configPath, metadataDir: ownsDir(configPath) ? configDir : dir, ignoredConfig };
   }
 
   if (flags.package === undefined) {

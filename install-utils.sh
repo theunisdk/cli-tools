@@ -50,18 +50,21 @@ done
 # naming it (`install-utils.sh play`) fails instead.
 install_node_cli() {
     local name="$1"
-    local as_user=()
+    local as_user=() shell_flags=-c
     if [ "$(id -u)" -eq 0 ]; then
         if [ -z "${SUDO_USER:-}" ] || [ "$SUDO_USER" = root ]; then
             echo "$name: refusing to build as root; run via sudo from your user, or use PREFIX=~/.local/bin without sudo" >&2
             return 1
         fi
+        # sudo resets PATH; a login shell gets the user's node/pnpm back. Without sudo the
+        # current PATH already has them, and a profile could drop nvm's node.
         as_user=(sudo -u "$SUDO_USER" -H)
+        shell_flags=-lc
     fi
     local build='command -v node >/dev/null && command -v pnpm >/dev/null || { echo "$2: needs node and pnpm on PATH" >&2; exit 3; }
 cd "$1" && pnpm install --frozen-lockfile && pnpm build'
     echo "Building: $name"
-    ${as_user[@]+"${as_user[@]}"} bash -lc "$build" _ "$SCRIPT_DIR/$name" "$name" || return 1
+    ${as_user[@]+"${as_user[@]}"} bash "$shell_flags" "$build" _ "$SCRIPT_DIR/$name" "$name" || return 1
     echo "Installing: $name"
     install -m 755 "$SCRIPT_DIR/$name/dist/$name.cjs" "$PREFIX/$name"
 }

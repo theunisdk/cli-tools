@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { originalImageUrl, pull } from '../src/commands/pull';
 import { FakePlay } from './helpers/fakePlay';
-import { appRepo, runCli, session, tempDir, writeFiles } from './helpers/fixtures';
+import { appRepo, captureIO, runCli, session, tempDir, writeFiles } from './helpers/fixtures';
 import { png, shot } from './helpers/images';
 
 const listing = { language: 'en-US', title: 'App', shortDescription: 'Short', fullDescription: 'Full\ntext\n' };
@@ -106,6 +106,17 @@ describe('pull: writes', () => {
     writeFiles(root, { 'en-US/images/icon.png': png({ width: 512, height: 512 }) });
     await pull(session(liveFake()), root);
     expect(existsSync(join(root, 'en-US', 'images', 'icon.png'))).toBe(false);
+  });
+
+  it('a production release with notes but no version code writes no changelog', async () => {
+    const fake = liveFake({
+      tracks: [{ track: 'production', releases: [{ status: 'completed', releaseNotes: [{ language: 'en-US', text: 'notes' }] }] }],
+    });
+    const root = tempDir();
+    const cap = captureIO();
+    await pull(session(fake, cap), root);
+    expect(existsSync(join(root, 'en-US', 'changelogs'))).toBe(false);
+    expect(cap.text()).toContain('has no version code to name a changelog: no release notes written');
   });
 
   it('reads through a read edit that is deleted, never committed', async () => {

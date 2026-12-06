@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -11,7 +11,7 @@ import {
   writeListing,
   writeText,
 } from '../src/metadata';
-import { metadataDir, tempDir } from './helpers/fixtures';
+import { chmodForTest, isRoot, metadataDir, tempDir } from './helpers/fixtures';
 import { jpeg, png, shot } from './helpers/images';
 
 describe('readText / writeText', () => {
@@ -83,7 +83,7 @@ describe('listLocales', () => {
     expect(() => listLocales(root)).toThrow(/unrecognised entries in .*: title\.txt$/);
   });
 
-  it.each(['defualt.txt', '123.tx', '12a.txt', 'default.md', 'notes/'])(
+  it.each(['defualt.txt', '123.tx', '12a.txt', 'default.md', 'notes/', '01005.txt', '0.txt'])(
     'rejects changelogs/%s instead of falling back to default.txt',
     (name) => {
       const files = name.endsWith('/')
@@ -112,6 +112,61 @@ describe('listLocales', () => {
   it('rejects an unknown entry inside a locale folder', () => {
     const root = metadataDir({ 'en-US/titel.txt': 'x' });
     expect(() => listLocales(root)).toThrow('en-US/titel.txt');
+  });
+
+  it('rejects a text entry that is a folder', () => {
+    const root = metadataDir({ 'en-US/title.txt/x': 'x' });
+    expect(() => listLocales(root)).toThrow('en-US/title.txt (expected a file)');
+  });
+
+  it('rejects a changelog with a valid name that is a folder', () => {
+    const root = metadataDir({ 'en-US/changelogs/default.txt': 'x', 'en-US/changelogs/1005.txt/x': 'x' });
+    expect(() => listLocales(root)).toThrow('en-US/changelogs/1005.txt (expected a file)');
+  });
+
+  it('rejects a changelog that is a broken symlink instead of falling back to default.txt', () => {
+    const root = metadataDir({ 'en-US/changelogs/default.txt': 'x' });
+    symlinkSync(join(root, 'missing.txt'), join(root, 'en-US/changelogs/1005.txt'));
+    expect(() => listLocales(root)).toThrow('en-US/changelogs/1005.txt: broken symlink');
+    expect(() => readChangelog(root, 'en-US', '1005')).toThrow('broken symlink');
+  });
+
+  it('accepts a changelog that is a symlink to a file', () => {
+    const root = metadataDir({ 'en-US/changelogs/default.txt': 'x', 'shared.txt': 'notes\n' });
+    symlinkSync(join(root, 'shared.txt'), join(root, 'en-US/changelogs/1005.txt'));
+    expect(readChangelog(root, 'en-US', '1005')?.text).toBe('notes');
+  });
+
+  it.skipIf(isRoot)('a locale folder whose entries cannot be checked is an error, not an empty locale', () => {
+    const root = metadataDir({ 'en-US/title.txt': 'T', 'en-US/short_description.txt': 'S', 'en-US/full_description.txt': 'F' });
+    chmodForTest(join(root, 'en-US'), 0o444);
+    expect(() => listLocales(root)).toThrow(/en-US\/\w+\.txt: cannot read \(EACCES\)/);
+  });
+});
+
+describe('readText: absent vs failed', () => {
+  it('a folder is an error, not text', () => {
+    const root = tempDir();
+    mkdirSync(join(root, 'title.txt'));
+    expect(() => readText(join(root, 'title.txt'))).toThrow('title.txt: expected a file');
+  });
+
+  it('a broken symlink is an error, not absent', () => {
+    const root = tempDir();
+    symlinkSync(join(root, 'missing.txt'), join(root, 'title.txt'));
+    expect(() => readText(join(root, 'title.txt'))).toThrow('broken symlink');
+  });
+
+  it.skipIf(isRoot)('a file in a folder that cannot be searched is an error, not absent', () => {
+    const root = metadataDir({ 'en-US/title.txt': 'T' });
+    chmodForTest(join(root, 'en-US'), 0o444);
+    expect(() => readText(join(root, 'en-US', 'title.txt'))).toThrow(/cannot read \(EACCES\)/);
+  });
+
+  it.skipIf(isRoot)('an images folder that cannot be checked is an error, not "not managed"', () => {
+    const root = metadataDir({ 'en-US/images/icon.png': png({ width: 512, height: 512 }) });
+    chmodForTest(join(root, 'en-US'), 0o444);
+    expect(() => readLocalImages(root, 'en-US')).toThrow(/images: cannot read \(EACCES\)/);
   });
 });
 

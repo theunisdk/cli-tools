@@ -28,7 +28,7 @@ export async function promote(s: Session, root: string, args: PromoteArgs, opts:
   if (args.promoteRequiresVersionCode && !args.versionCode) {
     throw new PlayCliError(
       args.adHoc
-        ? 'ad-hoc mode (no play.config.json) requires --version-code N to promote'
+        ? 'ad-hoc mode (no play.config.json applies) requires --version-code N to promote'
         : 'this app sets promoteRequiresVersionCode: pass --version-code N (its internal track can carry builds that must never be promoted)',
     );
   }

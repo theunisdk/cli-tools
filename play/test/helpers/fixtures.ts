@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach } from 'vitest';
@@ -46,9 +46,20 @@ export function session(api: FakePlay, cap: CapturedIO = captureIO()): Session &
 }
 
 const tempDirs: string[] = [];
+const modes: [string, number][] = [];
 afterEach(() => {
+  while (modes.length) chmodSync(...modes.pop()!);
   while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
 });
+
+/** Permission errors cannot be provoked as root. */
+export const isRoot = process.getuid?.() === 0;
+
+/** chmods `path` for one test; the old mode is restored before the temp dirs are removed. */
+export function chmodForTest(path: string, mode: number): void {
+  modes.push([path, statSync(path).mode & 0o7777]);
+  chmodSync(path, mode);
+}
 
 /** A fresh dir under os.tmpdir(), removed after the test. */
 export function tempDir(): string {

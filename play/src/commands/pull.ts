@@ -12,7 +12,7 @@ export function originalImageUrl(url: string): string {
   return `${base}=s0`;
 }
 
-/** Reads and verifies everything from Play first, then writes, so a failed pull leaves the dir untouched. */
+/** Reads and verifies everything from Play before the first write, so a failed read or check leaves the dir untouched. */
 export async function pull(s: Session, root: string): Promise<void> {
   await withReadEdit(s, async (editId) => {
     const listings = await s.api.listListings(editId);
@@ -55,6 +55,8 @@ export async function pull(s: Session, root: string): Promise<void> {
       s.io.out('production track has no releases: no release notes written');
     } else if (!release.releaseNotes?.length) {
       s.io.out(`production release ${describeRelease(release)} has no release notes: none written`);
+    } else if (maxVersionCode(release) < 1) {
+      s.io.out(`production release ${describeRelease(release)} has no version code to name a changelog: no release notes written`);
     } else {
       const vc = String(maxVersionCode(release));
       for (const n of release.releaseNotes) {

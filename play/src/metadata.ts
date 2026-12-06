@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import type { ImageType, Listing } from './api';
 import { CONFIG_FILE } from './config';
 import { PlayCliError } from './errors';
+import { isDir, isFile, readFailure, statIfExists } from './fsinfo';
 
 export const LOCALE_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 export const SCREENSHOT_TYPES = ['phoneScreenshots', 'sevenInchScreenshots', 'tenInchScreenshots'] as const;
@@ -22,12 +23,8 @@ export function sha256(data: Buffer): string {
   return createHash('sha256').update(data).digest('hex');
 }
 
-function isDir(p: string): boolean {
-  return existsSync(p) && statSync(p).isDirectory();
-}
-
 const LOCALE_DIRS = new Set(['changelogs', 'images']);
-const CHANGELOG_RE = /^(\d+|default)\.txt$/;
+const CHANGELOG_RE = /^([1-9]\d*|default)\.txt$/;
 const LOCALE_ENTRIES = new Set([
   'title.txt',
   'short_description.txt',
@@ -38,8 +35,9 @@ const LOCALE_ENTRIES = new Set([
 ]);
 
 /**
- * Locale folders under the metadata root, sorted. An unrecognised entry anywhere in the layout is an
- * error, so a typo (en_US, defualt.txt, phoneScreenshot/, featuregraphic.png) is never read as "not managed".
+ * Locale folders under the metadata root, sorted. An unrecognised entry in the text layout is an
+ * error, so a typo (en_US, defualt.txt, 01005.txt) is never read as "not managed". Names under
+ * images/ are checked by readLocalImages (push-images).
  */
 export function listLocales(root: string): string[] {
   if (!isDir(root)) throw new PlayCliError(`metadata dir ${root} does not exist`);
@@ -61,11 +59,13 @@ export function listLocales(root: string): string[] {
       const path = join(root, name, entry);
       if (!LOCALE_ENTRIES.has(entry)) {
         unknown.push(`${name}/${entry}`);
-      } else if (LOCALE_DIRS.has(entry) !== isDir(path)) {
+      } else if (LOCALE_DIRS.has(entry) ? !isDir(path) : !isFile(path)) {
         unknown.push(`${name}/${entry} (expected a ${LOCALE_DIRS.has(entry) ? 'folder' : 'file'})`);
       } else if (entry === 'changelogs') {
         for (const log of readdirSync(path)) {
-          if (!log.startsWith('.') && !CHANGELOG_RE.test(log)) unknown.push(`${name}/changelogs/${log}`);
+          if (log.startsWith('.')) continue;
+          if (!CHANGELOG_RE.test(log)) unknown.push(`${name}/changelogs/${log}`);
+          else if (!isFile(join(path, log))) unknown.push(`${name}/changelogs/${log} (expected a file)`);
         }
       }
     }
@@ -76,10 +76,19 @@ export function listLocales(root: string): string[] {
   return locales.sort();
 }
 
-/** Reads a text file; strips one trailing newline. Undefined when the file does not exist. */
+/**
+ * Reads a text file; strips one trailing newline. Undefined only when nothing is at `path`: a
+ * folder, a broken symlink or an unreadable file is an error.
+ */
 export function readText(path: string): string | undefined {
-  if (!existsSync(path)) return undefined;
-  return readFileSync(path, 'utf8').replace(/\r?\n$/, '');
+  const stat = statIfExists(path);
+  if (!stat) return undefined;
+  if (!stat.isFile()) throw new PlayCliError(`${path}: expected a file`);
+  try {
+    return readFileSync(path, 'utf8').replace(/\r?\n$/, '');
+  } catch (err) {
+    throw readFailure(path, err);
+  }
 }
 
 /** Writes text with one trailing newline, the inverse of readText. */
