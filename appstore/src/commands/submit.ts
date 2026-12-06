@@ -1,5 +1,5 @@
 import type { ReleaseType, ReviewSubmission, ReviewSubmissionItem, Version } from '../api';
-import { AscApiError, AscCliError, describeError } from '../errors';
+import { AscCliError, describeError, writeOutcome } from '../errors';
 import { type Change, type MutationOptions, type Outcome, runPlan } from '../plan';
 import { EDITABLE_STATES, LIVE_STATE, openApp, type Session, targetVersion, RELEASED_STATES } from '../session';
 import { appInfoFor } from './pull';
@@ -123,7 +123,6 @@ function resubmitChanges(s: Session, subId: string, toResolve: ReviewSubmissionI
   const notResubmitted = `review submission ${subId} was not resubmitted and should still be UNRESOLVED_ISSUES`;
   const ids = toResolve.map((i) => i.id);
   const accepted: string[] = [];
-  const refused = (err: unknown) => err instanceof AscApiError && err.status < 500;
   const acceptedText = () => (accepted.length ? `resolved: true was accepted for ${accepted.join(', ')}; ` : '');
   if (toResolve.length) {
     changes.push({
@@ -134,7 +133,11 @@ function resubmitChanges(s: Session, subId: string, toResolve: ReviewSubmissionI
           try {
             item = await s.api.resolveReviewSubmissionItem(id);
           } catch (err) {
-            const self = refused(err) ? `${id} was not marked resolved` : `${id} may or may not have been marked resolved`;
+            const self = {
+              applied: `resolved: true was accepted for ${id}, but its result was not read`,
+              'not applied': `${id} was not marked resolved`,
+              unknown: `${id} may or may not have been marked resolved`,
+            }[writeOutcome(err)];
             throw new AscCliError(`${describeError(err)}\n  (${notResubmitted}; ${acceptedText()}${self}; ${finish})`);
           }
           accepted.push(`${id} (App Store Connect reports it ${item.state ?? 'in no state'})`);
@@ -150,11 +153,12 @@ function resubmitChanges(s: Session, subId: string, toResolve: ReviewSubmissionI
       try {
         result = await s.api.submitReviewSubmission(subId);
       } catch (err) {
-        const state =
-          refused(err)
-            ? notResubmitted
-            : `review submission ${subId} may or may not have been resubmitted; check \`appstore status\` before re-running`;
-        throw new AscCliError(`${describeError(err)}\n  (${state}; ${acceptedText()}${finish})`);
+        const state = {
+          applied: `review submission ${subId} was resubmitted, but its result was not read; ${acceptedText()}check \`appstore status\` for its state`,
+          'not applied': `${notResubmitted}; ${acceptedText()}${finish}`,
+          unknown: `review submission ${subId} may or may not have been resubmitted; check \`appstore status\` before re-running; ${acceptedText()}${finish}`,
+        }[writeOutcome(err)];
+        throw new AscCliError(`${describeError(err)}\n  (${state})`);
       }
       if (!SUBMITTED_STATES.has(result.state)) {
         throw new AscCliError(

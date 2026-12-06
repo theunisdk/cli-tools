@@ -37,3 +37,33 @@ function formatErrors(status: number, errors: AscErrorItem[]): string {
 export function describeError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
+
+/** Whether a write took effect, as far as App Store Connect's answer to it shows. */
+export type WriteOutcome = 'applied' | 'not applied' | 'unknown';
+
+/** A write App Store Connect answered, whose result the CLI could not read or use. Otherwise a plain AscCliError. */
+export class AscUnreadResultError extends AscCliError {
+  readonly #outcome: WriteOutcome;
+
+  constructor(message: string, outcome: WriteOutcome) {
+    super(message);
+    this.#outcome = outcome;
+  }
+
+  get outcome(): WriteOutcome {
+    return this.#outcome;
+  }
+}
+
+export function outcomeOfStatus(status: number): WriteOutcome {
+  if (status >= 200 && status < 300) return 'applied';
+  if (status >= 400 && status < 500) return 'not applied';
+  return 'unknown';
+}
+
+/** What a failed write did: applied but unread (2xx), refused (4xx), or unknown (5xx, no answer, anything else). */
+export function writeOutcome(err: unknown): WriteOutcome {
+  if (err instanceof AscUnreadResultError) return err.outcome;
+  if (err instanceof AscApiError) return outcomeOfStatus(err.status);
+  return 'unknown';
+}

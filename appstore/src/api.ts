@@ -1,4 +1,4 @@
-import { AscCliError } from './errors';
+import { AscCliError, AscUnreadResultError } from './errors';
 import type { AscHttp, Resource, UploadOperation } from './http';
 
 export const PLATFORM = 'IOS';
@@ -685,15 +685,20 @@ export function createAscApi(http: AscHttp, appId: string): AscApi {
       const updated = await http.write('PATCH', `/v1/reviewSubmissions/${submissionId}`, {
         data: { type: 'reviewSubmissions', id: submissionId, attributes: { submitted: true } },
       });
-      if (!updated) throw new AscCliError(`PATCH /v1/reviewSubmissions/${submissionId} returned no submission`);
-      return toSubmission(updated, false);
+      if (!updated) throw new AscUnreadResultError(`PATCH /v1/reviewSubmissions/${submissionId} returned no submission`, 'applied');
+      try {
+        return toSubmission(updated, false);
+      } catch (err) {
+        if (!(err instanceof AscCliError)) throw err;
+        throw new AscUnreadResultError(err.message, 'applied');
+      }
     },
 
     async resolveReviewSubmissionItem(itemId) {
       const updated = await http.write('PATCH', `/v1/reviewSubmissionItems/${itemId}`, {
         data: { type: 'reviewSubmissionItems', id: itemId, attributes: { resolved: true } },
       });
-      if (!updated) throw new AscCliError(`PATCH /v1/reviewSubmissionItems/${itemId} returned no item`);
+      if (!updated) throw new AscUnreadResultError(`PATCH /v1/reviewSubmissionItems/${itemId} returned no item`, 'applied');
       return { id: updated.id, state: optStr(attrs(updated).state), versionId: relId(updated, 'appStoreVersion') };
     },
 

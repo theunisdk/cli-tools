@@ -1,4 +1,4 @@
-import { AscApiError, AscCliError, type AscErrorItem } from './errors';
+import { AscApiError, AscCliError, AscUnreadResultError, type AscErrorItem, outcomeOfStatus } from './errors';
 import { makeToken, type Token } from './jwt';
 import type { ApiKey } from './key';
 
@@ -143,7 +143,8 @@ export class AscHttp {
     } catch (err) {
       if ((err as Error).name !== 'TimeoutError') throw err;
       const outcome = isWrite && res.ok ? '; the write went through, but its result was not read' : '';
-      throw new AscCliError(`${what}: HTTP ${res.status}, but the response body was not complete ${this.timeout} after the request was sent${outcome}`);
+      const message = `${what}: HTTP ${res.status}, but the response body was not complete ${this.timeout} after the request was sent${outcome}`;
+      throw isWrite ? new AscUnreadResultError(message, outcomeOfStatus(res.status)) : new AscCliError(message);
     }
   }
 
@@ -181,7 +182,8 @@ export class AscHttp {
       try {
         return JSON.parse(text) as Document;
       } catch {
-        throw new AscCliError(`${method} ${shown}: HTTP ${res.status} with a body that is not JSON`);
+        const message = `${method} ${shown}: HTTP ${res.status} with a body that is not JSON`;
+        throw isWrite ? new AscUnreadResultError(message, 'applied') : new AscCliError(message);
       }
     }
   }

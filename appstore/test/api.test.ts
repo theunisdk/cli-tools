@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { CATEGORY_SLOTS, createAscApi, toRefData, type AscApi } from '../src/api';
-import { AscCliError } from '../src/errors';
+import { AscCliError, writeOutcome } from '../src/errors';
 import { AscHttp, type Resource } from '../src/http';
 import type { ApiKey } from '../src/key';
 
@@ -341,6 +341,23 @@ describe('review submissions', () => {
     await expect(harness([noContent]).api.resolveReviewSubmissionItem('it-1')).rejects.toThrow(
       'PATCH /v1/reviewSubmissionItems/it-1 returned no item',
     );
+  });
+
+  it('a resolve or submit PATCH answered with no resource was applied', async () => {
+    expect(writeOutcome(await harness([noContent]).api.resolveReviewSubmissionItem('it-1').catch((e: unknown) => e))).toBe('applied');
+    expect(writeOutcome(await harness([noContent]).api.submitReviewSubmission('rs-1').catch((e: unknown) => e))).toBe('applied');
+  });
+
+  it('a submit PATCH answered with a submission that lacks a state was applied', async () => {
+    const err = await harness([doc({ data: { type: 'reviewSubmissions', id: 'rs-1', attributes: {} } })]).api.submitReviewSubmission('rs-1').catch((e: unknown) => e);
+    expect((err as Error).message).toBe('App Store Connect returned no state for review submission rs-1');
+    expect(writeOutcome(err)).toBe('applied');
+  });
+
+  it('a resolve or submit PATCH refused with a 4xx was not applied; a 5xx is unknown', async () => {
+    const refusedBody = { errors: [{ code: 'STATE_ERROR', detail: 'refused' }] };
+    expect(writeOutcome(await harness([doc(refusedBody, 409)]).api.resolveReviewSubmissionItem('it-1').catch((e: unknown) => e))).toBe('not applied');
+    expect(writeOutcome(await harness([doc(refusedBody, 502)]).api.submitReviewSubmission('rs-1').catch((e: unknown) => e))).toBe('unknown');
   });
 
   it('submitReviewSubmission PATCHes submitted: true on the submission', async () => {
