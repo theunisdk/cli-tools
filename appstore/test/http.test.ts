@@ -378,6 +378,13 @@ describe('AscHttp timeouts', () => {
         signal.addEventListener('abort', () => c.error(signal.reason), { once: true });
       },
     });
+  // A body whose stream already errored, so cancelling it rejects.
+  const erroredBody = () =>
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        c.error(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+      },
+    });
   const withFetch = (fetch: HttpDeps['fetch']) =>
     new AscHttp(key, { readOnly: false, timeoutMs: 50 }, { fetch, sleep: async () => {}, now: () => 1_800_000_000_000 });
   // A fake fetch that settles only through init.signal, as real fetch does.
@@ -435,6 +442,24 @@ describe('AscHttp timeouts', () => {
     const http = withFetch(async (_input, init) =>
       ++calls === 1 ? new Response(stalledBody(init!.signal!), { status: 429 }) : new Response(null, { status: 200 }),
     );
+    await http.upload(part, data);
+    expect(calls).toBe(2);
+  });
+  it('an upload part answered 2xx succeeds even when discarding its body fails', async () => {
+    const http = withFetch(async () => new Response(erroredBody(), { status: 200 }));
+    await expect(http.upload(part, data)).resolves.toBeUndefined();
+  });
+  it('a 429 is still retried when discarding its body fails', async () => {
+    let calls = 0;
+    const http = withFetch(async () =>
+      ++calls === 1 ? new Response(erroredBody(), { status: 429 }) : new Response(JSON.stringify({ data: { type: 't', id: '1' } }), { status: 200 }),
+    );
+    expect((await http.getOne('/v1/a')).data).toEqual({ type: 't', id: '1' });
+    expect(calls).toBe(2);
+  });
+  it('an upload part answered 429 is still retried when discarding its body fails', async () => {
+    let calls = 0;
+    const http = withFetch(async () => (++calls === 1 ? new Response(erroredBody(), { status: 429 }) : new Response(null, { status: 200 })));
     await http.upload(part, data);
     expect(calls).toBe(2);
   });

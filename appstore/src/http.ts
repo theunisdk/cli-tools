@@ -70,6 +70,11 @@ async function readErrors(res: Response): Promise<AscErrorItem[]> {
   return text.trim() ? [{ detail: text.trim().slice(0, 300) }] : [];
 }
 
+/** Frees a body whose content is not needed; the status already decided the outcome. */
+async function discardBody(res: Response): Promise<void> {
+  await res.body?.cancel().catch(() => {});
+}
+
 /**
  * The App Store Connect HTTP layer: JWT auth (refreshed before expiry), JSON:API bodies, 429 backoff,
  * pagination, and a read-only guard that refuses every write when the command was not given --commit.
@@ -163,7 +168,7 @@ export class AscHttp {
       });
       const retryable = res.status === 429 || (method === 'GET' && RETRYABLE_GET_STATUS.has(res.status));
       if (retryable && attempt < this.maxRetries) {
-        await res.body?.cancel();
+        await discardBody(res);
         await this.deps.sleep(retryDelayMs(res, attempt));
         continue;
       }
@@ -230,14 +235,14 @@ export class AscHttp {
         body: new Uint8Array(chunk),
       });
       if (res.status === 429 && attempt < this.maxRetries) {
-        await res.body?.cancel();
+        await discardBody(res);
         await this.deps.sleep(retryDelayMs(res, attempt));
         continue;
       }
       if (!res.ok) {
         throw new AscCliError(`upload part at offset ${op.offset} failed: HTTP ${res.status}`);
       }
-      await res.body?.cancel();
+      await discardBody(res);
       return;
     }
   }
